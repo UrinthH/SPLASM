@@ -12,10 +12,14 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Toast
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
+import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
     private lateinit var root: FrameLayout
@@ -24,10 +28,21 @@ class MainActivity : Activity() {
     private var position = 0L
     private var introDone = false
 
+    private lateinit var ui: FrameLayout
+    private lateinit var selector: ScrollView
+    private lateinit var slots: LinearLayout
+    private lateinit var launchButton: LaunchButton
+    private var games: List<Game> = emptyList()
+    private var selected: String? = null
+    private var started = false
+    private var pendingLaunch: Runnable? = null
+
     private val showVideo = Runnable {
         introDone = true
         player?.play()
         video.animate().alpha(1f).setDuration(1000L).start()
+        ui.visibility = View.VISIBLE
+        ui.animate().alpha(1f).setDuration(1000L).start()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,7 +63,117 @@ class MainActivity : Activity() {
             addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> root.post { fill() } }
+        buildControls()
         setContentView(root)
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    /** The game selector on the left and the launch button near the bottom. */
+    private fun buildControls() {
+        selected = getPreferences(MODE_PRIVATE).getString("game", null)
+        ui = FrameLayout(this).apply {
+            alpha = 0f
+            visibility = View.INVISIBLE
+            clipChildren = false
+        }
+        slots = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            setPadding(dp(4), 0, dp(4), 0)
+        }
+        selector = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(slots)
+        }
+        val left = FrameLayout.LayoutParams(dp(72), dp(4 * 64), Gravity.START or Gravity.CENTER_VERTICAL)
+        left.leftMargin = dp(14)
+        ui.addView(selector, left)
+
+        launchButton = LaunchButton(this)
+        launchButton.setOnClickListener { optimizeAndLaunch() }
+        // The space under the button is kept for the Shizuku connector.
+        val bottom = FrameLayout.LayoutParams(dp(296), dp(68), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        bottom.bottomMargin = dp(60)
+        ui.addView(launchButton, bottom)
+        root.addView(ui, FrameLayout.LayoutParams(-1, -1))
+
+        // Keep the selector clear of the camera cutout.
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            if (Build.VERSION.SDK_INT >= 28) {
+                val cutout = insets.displayCutout?.safeInsetLeft ?: 0
+                left.leftMargin = maxOf(dp(14), cutout + dp(2))
+                selector.layoutParams = left
+            }
+            insets
+        }
+        showGames(emptyList(), searching = true)
+    }
+
+    private fun loadGames() = thread {
+        val found = GameFinder.find(applicationContext)
+        runOnUiThread { if (!isDestroyed) showGames(found) }
+    }
+
+    private fun showGames(found: List<Game>, searching: Boolean = false) {
+        games = found
+        slots.removeAllViews()
+        repeat(maxOf(4, found.size)) { index ->
+            val game = found.getOrNull(index)
+            val tile = GameTile(this, game?.icon)
+            if (game != null) {
+                tile.tag = game.packageName
+                tile.contentDescription = game.label
+                tile.setOnClickListener { select(game.packageName) }
+            }
+            slots.addView(tile, LinearLayout.LayoutParams(dp(64), dp(64)))
+        }
+        if (searching) {
+            launchButton.show("Searching for games", canLaunch = false)
+            return
+        }
+        select(found.firstOrNull { it.packageName == selected }?.packageName ?: found.firstOrNull()?.packageName)
+    }
+
+    private fun select(packageName: String?) {
+        if (pendingLaunch != null) return
+        for (i in 0 until slots.childCount) {
+            val tile = slots.getChildAt(i) as GameTile
+            tile.chosen = packageName != null && tile.tag == packageName
+        }
+        val game = games.firstOrNull { it.packageName == packageName }
+        if (game != null) {
+            selected = game.packageName
+            getPreferences(MODE_PRIVATE).edit().putString("game", game.packageName).apply()
+        }
+        launchButton.show(game?.label ?: "No games found", canLaunch = game != null)
+    }
+
+    private fun optimizeAndLaunch() {
+        val game = games.firstOrNull { it.packageName == selected } ?: return
+        if (pendingLaunch != null) return
+        val intent = packageManager.getLaunchIntentForPackage(game.packageName)
+        if (intent == null) {
+            Toast.makeText(this, "Can't open ${game.label}", Toast.LENGTH_SHORT).show()
+            loadGames()
+            return
+        }
+        val launch = Runnable {
+            pendingLaunch = null
+            try {
+                startActivity(intent)
+            } catch (e: Exception) {
+                Toast.makeText(this, "Can't open ${game.label}", Toast.LENGTH_SHORT).show()
+            }
+            select(game.packageName)
+        }
+        pendingLaunch = launch
+        launchButton.showBusy(if (Optimizer.canClearApps) "OPTIMIZING…" else "LAUNCHING…")
+        thread {
+            Optimizer.clearBackgroundApps(applicationContext, game.packageName)
+            runOnUiThread { if (started && pendingLaunch === launch) root.postDelayed(launch, 500) }
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -84,6 +209,8 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        started = true
+        loadGames()
         player = ExoPlayer.Builder(this).build().also {
             it.setVideoTextureView(video)
             it.setMediaItem(MediaItem.fromUri(Uri.parse("android.resource://$packageName/${R.raw.background}")))
@@ -98,7 +225,13 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        started = false
         root.removeCallbacks(showVideo)
+        pendingLaunch?.let {
+            root.removeCallbacks(it)
+            pendingLaunch = null
+            select(selected)
+        }
         player?.let {
             position = it.currentPosition
             it.release()

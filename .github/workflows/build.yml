@@ -27,11 +27,17 @@ jobs:
         run: |
           mkdir out
           if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/splasm.p12"
+            # ignore stray spaces or line breaks from copy and paste
+            export KEYSTORE_PASSWORD="$(printf %s "$KEYSTORE_PASSWORD" | tr -d '[:space:]')"
+            printf %s "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/splasm.p12"
             KEYSTORE_FILE="$RUNNER_TEMP/splasm.p12" gradle assembleRelease --stacktrace
             cp app/build/outputs/apk/release/app-release.apk out/SPLASM.apk
             echo "::notice::Signed release APK built"
           else
+            # try a signed build with a throwaway key, so signing problems show up early
+            keytool -genkeypair -keystore "$RUNNER_TEMP/check.p12" -storetype PKCS12 -alias splasm \
+              -keyalg RSA -keysize 2048 -validity 1 -dname CN=check -storepass checkonly -keypass checkonly
+            KEYSTORE_FILE="$RUNNER_TEMP/check.p12" KEYSTORE_PASSWORD=checkonly gradle assembleRelease --stacktrace
             gradle assembleDebug --stacktrace
             cp app/build/outputs/apk/debug/app-debug.apk out/SPLASM-test.apk
             echo "::notice::Test APK built, signing secrets not set"

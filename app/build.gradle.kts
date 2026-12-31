@@ -11,8 +11,9 @@ android {
         applicationId = "com.urinthh.splasm"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.2.3"
+        // Goes up with every build, so a new APK installs over the old one.
+        versionCode = 100 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0)
+        versionName = "0.3.0"
     }
 
     val keystore = System.getenv("KEYSTORE_FILE")
