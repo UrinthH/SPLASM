@@ -5,6 +5,15 @@
 
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
+    <!-- For the crosshair, hardware monitor and auto tapper cards, only when you switch them on. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Lets "Fix Gyro Delay" measure the gyroscope at full speed. -->
+    <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
+
     <!-- Needed to see which apps (games) are installed. -->
     <queries>
         <intent>
@@ -36,5 +45,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".OverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Crosshair, hardware monitor and auto tap overlays that the user switches on" />
+        </service>
     </application>
 </manifest>

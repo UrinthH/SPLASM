@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write # only to put the APK on the apk-build branch
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,7 +22,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
-      # With the signing secrets set, build the signed release APK; otherwise a test (debug) APK.
+      # Tests first, then the release APK (signed here only when the signing secrets are set).
       - name: Build the APK
         shell: bash
         env:
@@ -35,15 +38,10 @@ jobs:
             printf %s "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/splasm.p12"
             KEYSTORE_FILE="$RUNNER_TEMP/splasm.p12" gradle assembleRelease --stacktrace 2>&1 | tee -a "$log"
             cp app/build/outputs/apk/release/app-release.apk out/SPLASM.apk
-            echo "::notice::Signed release APK built"
           else
-            # try a signed build with a throwaway key, so signing problems show up early
-            keytool -genkeypair -keystore "$RUNNER_TEMP/check.p12" -storetype PKCS12 -alias splasm \
-              -keyalg RSA -keysize 2048 -validity 1 -dname CN=check -storepass checkonly -keypass checkonly
-            KEYSTORE_FILE="$RUNNER_TEMP/check.p12" KEYSTORE_PASSWORD=checkonly gradle assembleRelease --stacktrace 2>&1 | tee -a "$log"
-            gradle assembleDebug --stacktrace 2>&1 | tee -a "$log"
-            cp app/build/outputs/apk/debug/app-debug.apk out/SPLASM-test.apk
-            echo "::notice::Test APK built, signing secrets not set"
+            # no signing secrets: the APK is signed afterwards with the SPLASM key, kept off GitHub
+            gradle assembleRelease --stacktrace 2>&1 | tee -a "$log"
+            cp app/build/outputs/apk/release/app-release-unsigned.apk out/SPLASM-unsigned.apk
           fi
       - name: Show what went wrong
         if: failure()
@@ -51,7 +49,18 @@ jobs:
           grep -E -A2 "^e: |error:|FAILED|went wrong|AssertionError" "$RUNNER_TEMP/build.log" | head -30 |
             while IFS= read -r line; do echo "::error::$line"; done
       - uses: actions/upload-artifact@v4
+        if: hashFiles('out/SPLASM.apk') != ''
         with:
           name: SPLASM-apk
-          path: out/*.apk
-          if-no-files-found: error
+          path: out/SPLASM.apk
+      # keeps only the newest APK, on its own branch
+      - name: Put the APK on the apk-build branch
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          git init -q -b apk-build
+          git add .
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "APK from build $GITHUB_RUN_NUMBER"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" apk-build

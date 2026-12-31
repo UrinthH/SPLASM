@@ -17,8 +17,6 @@ class ShizukuLink(private val activity: Activity, private val onChange: () -> Un
 
     var state = State.NOT_RUNNING
         private set
-    var service: IShellService? = null
-        private set
     private var binding = false
 
     @Suppress("DEPRECATION")
@@ -32,14 +30,14 @@ class ShizukuLink(private val activity: Activity, private val onChange: () -> Un
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder?) {
             if (binder != null && binder.pingBinder()) {
-                service = IShellService.Stub.asInterface(binder)
+                Shell.service = IShellService.Stub.asInterface(binder)
                 binding = false
             }
             refresh()
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
-            service = null
+            Shell.service = null
             binding = false
             refresh()
         }
@@ -47,7 +45,7 @@ class ShizukuLink(private val activity: Activity, private val onChange: () -> Un
 
     private val received = Shizuku.OnBinderReceivedListener { refresh() }
     private val dead = Shizuku.OnBinderDeadListener {
-        service = null
+        Shell.service = null
         binding = false
         refresh()
     }
@@ -63,19 +61,18 @@ class ShizukuLink(private val activity: Activity, private val onChange: () -> Un
         Shizuku.removeBinderReceivedListener(received)
         Shizuku.removeBinderDeadListener(dead)
         Shizuku.removeRequestPermissionResultListener(answered)
-        if (service != null || binding) runCatching { Shizuku.unbindUserService(args, connection, true) }
     }
 
     fun refresh() {
         state = when {
             !Shizuku.pingBinder() -> {
-                service = null
+                Shell.service = null
                 binding = false
                 if (installed()) State.NOT_RUNNING else State.NOT_INSTALLED
             }
             Shizuku.isPreV11() -> State.OUTDATED
             Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED -> State.NEEDS_PERMISSION
-            service != null -> State.CONNECTED
+            Shell.connected -> State.CONNECTED
             else -> {
                 if (!binding) {
                     binding = true

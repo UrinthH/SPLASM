@@ -44,7 +44,7 @@ object GameFinder {
     }
 
     @Suppress("DEPRECATION")
-    private fun isGame(app: ApplicationInfo): Boolean =
+    fun isGame(app: ApplicationInfo): Boolean =
         app.packageName in knownGames ||
             (Build.VERSION.SDK_INT >= 26 && app.category == ApplicationInfo.CATEGORY_GAME) ||
             app.flags and ApplicationInfo.FLAG_IS_GAME != 0

@@ -1,118 +1,86 @@
 package com.urinthh.splasm
 
-/** The switches in the Tweaks panel. */
-enum class Tweak(val key: String, val title: String, val detail: String, val onByDefault: Boolean) {
-    CLEAR("clear", "Clear background apps", "Frees memory before the game starts.", true),
-    DEEP("deep", "Deep clean", "Force-stops other apps. Their alarms and messages stop until you open them again.", false),
-    GAME_MODE("game_mode", "Game performance mode", "Works only if your phone or the game supports it.", true),
-    REFRESH("refresh", "Highest refresh rate", "Keeps the screen at its top speed. Uses more battery.", true),
-    DND("dnd", "Do Not Disturb", "Priority calls and alarms can still ring.", false),
-    ANIMATIONS("animations", "Faster animations", "Menus feel quicker. Game FPS stays the same.", false)
-}
-
 data class ShellResult(val code: Int, val output: String)
 
-data class BoostReport(val applied: List<Tweak>, val failed: List<Tweak>)
-
-data class BoostRequest(
-    val game: String,
-    val apps: List<String>,
-    val keep: Set<String>,
-    val maxRefresh: Int,
-    val enabled: Set<Tweak>
-)
-
 /**
- * The commands behind the tweaks. Before a setting is changed, the way to put it back is saved,
- * so it survives even if SPLASM is closed while you play.
+ * Runs the commands behind the tweaks. Before anything is changed, the way back is saved,
+ * so RESET still works after SPLASM was closed.
  */
 class Booster(
     private val exec: (String) -> ShellResult,
     private val load: () -> String,
     private val save: (String) -> Unit
 ) {
+    private data class Undo(val tweak: String, val key: String, val command: String)
 
-    fun boost(request: BoostRequest): BoostReport {
-        restore()
-        val applied = mutableListOf<Tweak>()
-        val failed = mutableListOf<Tweak>()
-        for (tweak in Tweak.values()) {
-            if (tweak !in request.enabled) continue
-            if (apply(tweak, request)) applied.add(tweak) else failed.add(tweak)
-        }
-        return BoostReport(applied, failed)
+    /** The tweaks that currently have something to put back. */
+    fun active(): Set<String> = entries().map { it.tweak }.toSet()
+
+    fun setting(tweak: String, space: String, name: String, value: String): Boolean {
+        val old = get(space, name) ?: return false
+        val back = if (old == "null" || old.isEmpty()) "settings delete $space $name" else "settings put $space $name $old"
+        return change(tweak, "$space/$name", "settings put $space $name $value", back)
     }
 
-    /** Puts everything back. What fails stays on the list and is tried again next time. */
-    fun restore(): Boolean {
-        val left = entries().filter { exec(it.substringAfter('\t')).code != 0 }
-        save(left.joinToString("\n"))
-        return left.isEmpty()
+    /** A setting's value, "null" when unset, or nothing when it can't be read safely. */
+    fun get(space: String, name: String): String? {
+        val result = exec("settings get $space $name")
+        val value = result.output.trim()
+        return value.takeIf { result.code == 0 && SAFE.matches(it) }
     }
 
-    private fun apply(tweak: Tweak, request: BoostRequest): Boolean = when (tweak) {
-        Tweak.CLEAR -> each(request, "kill")
-        Tweak.DEEP -> each(request, "force-stop")
-        Tweak.GAME_MODE -> PACKAGE.matches(request.game) && run {
-            remember("game:${request.game}", "cmd game mode standard ${request.game} || true")
-            succeeds("cmd game mode performance ${request.game}")
-        }
-        Tweak.REFRESH -> request.maxRefresh > 60 &&
-            listOf("peak_refresh_rate", "min_refresh_rate")
-                .map { change("system", it, "${request.maxRefresh}.0") }
-                .all { it }
-        Tweak.DND -> when (read("global", "zen_mode")) {
-            null -> false
-            "0" -> {
-                remember("dnd", "cmd notification set_dnd off")
-                succeeds("cmd notification set_dnd priority")
-            }
-            else -> true // already on: leave it the way you set it
-        }
-        Tweak.ANIMATIONS ->
-            listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
-                .map { change("global", it, "0.5") }
-                .all { it }
+    /** Runs a command that has its own way back. The first way back saved for a key wins. */
+    fun change(tweak: String, key: String, command: String, back: String): Boolean {
+        val before = entries()
+        val added = before.none { it.key == key }
+        if (added) store(before + Undo(tweak, key, back))
+        val ok = execute(command)
+        if (!ok && added) forget(key)
+        return ok
     }
 
-    /** Runs "cmd activity <action>" on every other app. The game and protected apps are skipped. */
-    private fun each(request: BoostRequest, action: String): Boolean {
-        val targets = request.apps.filter {
-            it != request.game && it !in request.keep && PACKAGE.matches(it)
-        }
-        if (targets.isEmpty()) return true
-        return succeeds(targets.joinToString("; ") { "cmd activity $action $it" })
-    }
-
-    private fun succeeds(command: String): Boolean {
+    fun execute(command: String): Boolean {
         val result = exec(command)
         return result.code == 0 && !PROBLEM.containsMatchIn(result.output)
     }
 
-    private fun read(space: String, name: String): String? {
-        val result = exec("settings get $space $name")
-        val value = result.output.trim()
-        return value.takeIf { result.code == 0 && (it == "null" || NUMBER.matches(it)) }
+    fun output(command: String): String = exec(command).output
+
+    fun forget(key: String) = store(entries().filterNot { it.key == key })
+
+    /** Puts back one tweak, or all of them. What fails stays saved, so it can be tried again. */
+    fun reset(tweak: String? = null): Boolean {
+        val all = entries()
+        val failed = all.reversed()
+            .filter { tweak == null || it.tweak == tweak }
+            .filter { exec(it.command).code != 0 }
+        store(all.filter { (tweak != null && it.tweak != tweak) || it in failed })
+        return failed.isEmpty()
     }
 
-    private fun change(space: String, name: String, value: String): Boolean {
-        val old = read(space, name) ?: return false
-        val undo = if (old == "null") "settings delete $space $name" else "settings put $space $name $old"
-        remember("$space/$name", undo)
-        return succeeds("settings put $space $name $value")
+    private fun entries(): List<Undo> = load().lines().mapNotNull { line ->
+        val parts = line.split('\t')
+        if (parts.size == 3) Undo(parts[0], parts[1], parts[2]) else null
     }
 
-    private fun entries(): List<String> = load().lines().filter { it.isNotBlank() }
-
-    /** The first saved value wins, so a second boost never saves a boosted value as the original. */
-    private fun remember(key: String, undo: String) {
-        val now = entries()
-        if (now.none { it.startsWith("$key\t") }) save((now + "$key\t$undo").joinToString("\n"))
-    }
+    private fun store(entries: List<Undo>) =
+        save(entries.joinToString("\n") { "${it.tweak}\t${it.key}\t${it.command}" })
 
     private companion object {
-        val PACKAGE = Regex("[A-Za-z0-9._]+")
-        val NUMBER = Regex("-?\\d+(\\.\\d+)?")
-        val PROBLEM = Regex("exception|not supported|unknown command|permission denial|failed", RegexOption.IGNORE_CASE)
+        val SAFE = Regex("[A-Za-z0-9._,:\\-]*")
+        val PROBLEM = Regex("exception|not supported|unknown command|permission denial|failed|failure", RegexOption.IGNORE_CASE)
     }
 }
+
+/** Memory in MB per app, heaviest first, read from the output of "ps -A -o RSS,NAME". */
+fun memoryUse(ps: String, apps: Set<String>): List<Pair<String, Long>> =
+    ps.lineSequence()
+        .mapNotNull { line ->
+            val parts = line.trim().split(Regex("\\s+"))
+            val kilobytes = parts.getOrNull(0)?.toLongOrNull()
+            val app = parts.getOrNull(1)?.substringBefore(':')
+            if (kilobytes != null && app != null && app in apps) app to kilobytes else null
+        }
+        .groupBy({ it.first }, { it.second })
+        .map { it.key to it.value.sum() / 1024 }
+        .sortedByDescending { it.second }

@@ -13,7 +13,7 @@ android {
         targetSdk = 35
         // Goes up with every build, so a new APK installs over the old one.
         versionCode = 100 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0)
-        versionName = "0.4.0"
+        versionName = "0.5.0"
     }
 
     val keystore = System.getenv("KEYSTORE_FILE")
