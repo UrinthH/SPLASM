@@ -21,27 +21,35 @@ jobs:
           gradle-version: 8.9
       # With the signing secrets set, build the signed release APK; otherwise a test (debug) APK.
       - name: Build the APK
+        shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
           mkdir out
+          log="$RUNNER_TEMP/build.log"
+          gradle testDebugUnitTest --stacktrace 2>&1 | tee -a "$log"
           if [ -n "$KEYSTORE_BASE64" ]; then
             # ignore stray spaces or line breaks from copy and paste
             export KEYSTORE_PASSWORD="$(printf %s "$KEYSTORE_PASSWORD" | tr -d '[:space:]')"
             printf %s "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/splasm.p12"
-            KEYSTORE_FILE="$RUNNER_TEMP/splasm.p12" gradle assembleRelease --stacktrace
+            KEYSTORE_FILE="$RUNNER_TEMP/splasm.p12" gradle assembleRelease --stacktrace 2>&1 | tee -a "$log"
             cp app/build/outputs/apk/release/app-release.apk out/SPLASM.apk
             echo "::notice::Signed release APK built"
           else
             # try a signed build with a throwaway key, so signing problems show up early
             keytool -genkeypair -keystore "$RUNNER_TEMP/check.p12" -storetype PKCS12 -alias splasm \
               -keyalg RSA -keysize 2048 -validity 1 -dname CN=check -storepass checkonly -keypass checkonly
-            KEYSTORE_FILE="$RUNNER_TEMP/check.p12" KEYSTORE_PASSWORD=checkonly gradle assembleRelease --stacktrace
-            gradle assembleDebug --stacktrace
+            KEYSTORE_FILE="$RUNNER_TEMP/check.p12" KEYSTORE_PASSWORD=checkonly gradle assembleRelease --stacktrace 2>&1 | tee -a "$log"
+            gradle assembleDebug --stacktrace 2>&1 | tee -a "$log"
             cp app/build/outputs/apk/debug/app-debug.apk out/SPLASM-test.apk
             echo "::notice::Test APK built, signing secrets not set"
           fi
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          grep -E -A2 "^e: |error:|FAILED|went wrong|AssertionError" "$RUNNER_TEMP/build.log" | head -30 |
+            while IFS= read -r line; do echo "::error::$line"; done
       - uses: actions/upload-artifact@v4
         with:
           name: SPLASM-apk

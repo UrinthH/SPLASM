@@ -19,6 +19,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
+import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
@@ -36,6 +37,14 @@ class MainActivity : Activity() {
     private var selected: String? = null
     private var started = false
     private var pendingLaunch: Runnable? = null
+
+    // one at a time, so switching tweaks on and off never overlaps
+    private val worker = Executors.newSingleThreadExecutor()
+    private lateinit var boost: Boost
+    private lateinit var shizuku: ShizukuLink
+    private lateinit var pill: StatusPill
+    private lateinit var panel: TweaksPanel
+    private var restoring = false
 
     private val showVideo = Runnable {
         introDone = true
@@ -63,8 +72,64 @@ class MainActivity : Activity() {
             addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> root.post { fill() } }
+        boost = Boost(applicationContext)
+        shizuku = ShizukuLink(this) { onShizukuChange() }
         buildControls()
         setContentView(root)
+        shizuku.start()
+    }
+
+    override fun onDestroy() {
+        shizuku.stop()
+        worker.shutdown()
+        super.onDestroy()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (panel.isOpen) panel.close() else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
+    private fun onShizukuChange() {
+        val green = 0xFF35E07A.toInt()
+        val amber = 0xFFFFB020.toInt()
+        val grey = 0xFF8A8A92.toInt()
+        val (text, color) = when (shizuku.state) {
+            ShizukuLink.State.NOT_INSTALLED -> "GET SHIZUKU" to grey
+            ShizukuLink.State.NOT_RUNNING -> "SHIZUKU IS OFF · TAP TO OPEN" to amber
+            ShizukuLink.State.OUTDATED -> "UPDATE SHIZUKU" to amber
+            ShizukuLink.State.NEEDS_PERMISSION -> "TAP TO ALLOW SHIZUKU" to amber
+            ShizukuLink.State.CONNECTING -> "CONNECTING…" to amber
+            ShizukuLink.State.CONNECTED -> "SHIZUKU CONNECTED" to green
+        }
+        val owed = boost.pending && shizuku.state != ShizukuLink.State.CONNECTED
+        pill.show(if (owed) "START SHIZUKU TO RESTORE SETTINGS" else text, color)
+        panel.setNote(
+            if (shizuku.state == ShizukuLink.State.CONNECTED) "Shizuku connected."
+            else "Connect Shizuku with the bar at the bottom. Without it, only background clearing works, on Android 13 or older."
+        )
+        if (started) restoreTweaks()
+    }
+
+    /** Switches the tweaks off again once you are back from the game. */
+    private fun restoreTweaks() {
+        val shell = shizuku.service ?: return
+        if (pendingLaunch != null || restoring || !boost.pending) return
+        restoring = true
+        worker.execute {
+            val done = runCatching { boost.restore(shell) }.getOrDefault(false)
+            runOnUiThread {
+                restoring = false
+                if (!isDestroyed) toast(if (done) "Tweaks switched off" else "Some settings could not be restored yet")
+            }
+        }
+    }
+
+    private fun toast(message: String) = Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
+
+    private fun describe(report: BoostReport): String {
+        val on = "${report.applied.size} tweak${if (report.applied.size == 1) "" else "s"} on"
+        return if (report.failed.isEmpty()) on else "$on. Not working here: ${report.failed.joinToString { it.title }}"
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
@@ -97,6 +162,21 @@ class MainActivity : Activity() {
         val bottom = FrameLayout.LayoutParams(dp(296), dp(68), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         bottom.bottomMargin = dp(60)
         ui.addView(launchButton, bottom)
+        pill = StatusPill(this)
+        pill.setOnClickListener {
+            if (shizuku.state == ShizukuLink.State.CONNECTED) panel.open() else shizuku.fix()
+        }
+        val foot = FrameLayout.LayoutParams(dp(270), dp(34), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        foot.bottomMargin = dp(12)
+        ui.addView(pill, foot)
+
+        panel = TweaksPanel(this, boost)
+        val tweaks = TweaksButton(this)
+        tweaks.setOnClickListener { panel.open() }
+        val right = FrameLayout.LayoutParams(dp(64), dp(64), Gravity.END or Gravity.CENTER_VERTICAL)
+        right.rightMargin = dp(14)
+        ui.addView(tweaks, right)
+        ui.addView(panel, FrameLayout.LayoutParams(-1, -1))
         root.addView(ui, FrameLayout.LayoutParams(-1, -1))
 
         // Keep the selector clear of the camera cutout.
@@ -105,6 +185,10 @@ class MainActivity : Activity() {
                 val cutout = insets.displayCutout?.safeInsetLeft ?: 0
                 left.leftMargin = maxOf(dp(14), cutout + dp(2))
                 selector.layoutParams = left
+                val other = insets.displayCutout?.safeInsetRight ?: 0
+                right.rightMargin = maxOf(dp(14), other + dp(2))
+                tweaks.layoutParams = right
+                panel.setCutout(other)
             }
             insets
         }
@@ -169,10 +253,24 @@ class MainActivity : Activity() {
             select(game.packageName)
         }
         pendingLaunch = launch
-        launchButton.showBusy(if (Optimizer.canClearApps) "OPTIMIZING…" else "LAUNCHING…")
-        thread {
-            Optimizer.clearBackgroundApps(applicationContext, game.packageName)
-            runOnUiThread { if (started && pendingLaunch === launch) root.postDelayed(launch, 500) }
+        val shell = shizuku.service
+        val clear = boost.isOn(Tweak.CLEAR) && Optimizer.canClearApps
+        launchButton.showBusy(if (shell != null || clear) "OPTIMIZING…" else "LAUNCHING…")
+        worker.execute {
+            val message = runCatching {
+                if (shell != null) {
+                    describe(boost.start(shell, game.packageName))
+                } else {
+                    if (clear) Optimizer.clearBackgroundApps(applicationContext, game.packageName)
+                    null
+                }
+            }.getOrElse { "Tweaks could not run. Opening the game anyway." }
+            runOnUiThread {
+                if (started && pendingLaunch === launch) {
+                    message?.let { toast(it) }
+                    root.postDelayed(launch, 500)
+                }
+            }
         }
     }
 
@@ -211,6 +309,7 @@ class MainActivity : Activity() {
         super.onStart()
         started = true
         loadGames()
+        shizuku.refresh()
         player = ExoPlayer.Builder(this).build().also {
             it.setVideoTextureView(video)
             it.setMediaItem(MediaItem.fromUri(Uri.parse("android.resource://$packageName/${R.raw.background}")))
