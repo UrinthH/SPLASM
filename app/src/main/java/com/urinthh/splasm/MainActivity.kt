@@ -1,6 +1,8 @@
 package com.urinthh.splasm
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -41,6 +43,7 @@ class MainActivity : Activity() {
     private lateinit var pill: StatusPill
     private lateinit var tweaks: TweakController
     private lateinit var tweakList: TweakList
+    private var allowed = false
 
     private val showVideo = Runnable {
         introDone = true
@@ -74,6 +77,12 @@ class MainActivity : Activity() {
         setContentView(root)
         OverlayService.onChange = { refreshCards() }
         shizuku.start()
+        // Android 13+ asks before an app may show its notification
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+        }
     }
 
     override fun onDestroy() {
@@ -98,6 +107,10 @@ class MainActivity : Activity() {
             ShizukuLink.State.CONNECTED -> "SHIZUKU CONNECTED" to green
         }
         pill.show(text, color)
+        if (shizuku.state == ShizukuLink.State.CONNECTED && !allowed && KeepAlive.enabled(this)) {
+            allowed = true
+            thread { KeepAlive.allow(applicationContext) }
+        }
         refreshCards()
     }
 
@@ -274,6 +287,7 @@ class MainActivity : Activity() {
         started = true
         loadGames()
         OverlayService.pauseClicker()
+        if (KeepAlive.enabled(this)) runCatching { OverlayService.start(this, OverlayService.GUARD) }
         shizuku.refresh()
         player = ExoPlayer.Builder(this).build().also {
             it.setVideoTextureView(video)

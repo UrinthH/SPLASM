@@ -1,7 +1,6 @@
 package com.urinthh.splasm
 
 import android.annotation.SuppressLint
-import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -16,15 +15,10 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.hardware.display.DisplayManager
-import android.net.TrafficStats
-import android.os.BatteryManager
 import android.os.Build
-import android.os.Environment
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.StatFs
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -32,20 +26,23 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import java.io.File
-import java.util.Locale
 import kotlin.concurrent.thread
-import kotlin.math.roundToInt
 
-/** Draws the crosshair, the hardware monitor and the auto tapper over other apps. */
+/** Keeps SPLASM running, and draws the crosshair, hardware monitor and auto tapper over other apps. */
 class OverlayService : Service() {
 
     companion object {
         const val CROSSHAIR = "crosshair"
         const val MONITOR = "monitor"
         const val CLICKER = "clicker"
+
+        /** Draws nothing: only keeps SPLASM running. */
+        const val GUARD = "guard"
+
+        /** Every overlay. Keep running is left as it is. */
         const val ALL = "all"
         private const val OFF = "off"
+        private const val QUIT = "quit"
 
         var crosshair = false
             private set
@@ -79,7 +76,9 @@ class OverlayService : Service() {
     private val main = Handler(Looper.getMainLooper())
 
     private var crosshairView: View? = null
-    private var monitorView: TextView? = null
+    private var monitorView: HudView? = null
+    private var reading: Thread? = null
+    private var guard = false
     private var marker: View? = null
     private var bar: LinearLayout? = null
     private var markerParams: WindowManager.LayoutParams? = null
@@ -91,14 +90,6 @@ class OverlayService : Service() {
     private var swipe = false
     private val waits = longArrayOf(500, 1000, 2000, 5000)
     private var wait = 1
-
-    private var lastBytes = 0L
-    private val refresh = object : Runnable {
-        override fun run() {
-            monitorView?.text = stats()
-            main.postDelayed(this, 1000)
-        }
-    }
 
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = setTapping(false)
@@ -124,14 +115,25 @@ class OverlayService : Service() {
                 CROSSHAIR -> showCrosshair(intent.getIntExtra("color", 0xFFFF2A2A.toInt()))
                 MONITOR -> showMonitor()
                 CLICKER -> showClicker()
+                GUARD -> {
+                    guard = true
+                }
                 OFF -> hide(intent.getStringExtra("kind") ?: ALL)
-                else -> hide(ALL)
+                QUIT -> {
+                    KeepAlive.set(this, false)
+                    hide(ALL)
+                    hide(GUARD)
+                }
+                // Android restarted the service after closing it
+                else -> {
+                    guard = KeepAlive.enabled(this)
+                }
             }
         } catch (e: Exception) {
             Toast.makeText(this, "Allow SPLASM to display over other apps", Toast.LENGTH_LONG).show()
         }
         update()
-        return START_NOT_STICKY
+        return if (guard) START_STICKY else START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -147,7 +149,7 @@ class OverlayService : Service() {
         monitor = monitorView != null
         clicker = marker != null
         onChange?.invoke()
-        if (!crosshair && !monitor && !clicker) stopSelf()
+        if (!crosshair && !monitor && !clicker && !guard) stopSelf()
     }
 
     private fun hide(kind: String) {
@@ -155,8 +157,10 @@ class OverlayService : Service() {
             crosshairView?.let { windows.removeView(it) }
             crosshairView = null
         }
+        if (kind == GUARD) guard = false
         if (kind == MONITOR || kind == ALL) {
-            main.removeCallbacks(refresh)
+            reading?.interrupt()
+            reading = null
             monitorView?.let { windows.removeView(it) }
             monitorView = null
         }
@@ -192,50 +196,29 @@ class OverlayService : Service() {
         crosshairView = view
     }
 
+    /** Top left, and touches go straight through it to the game. */
     private fun showMonitor() {
         hide(MONITOR)
-        val view = TextView(this).apply {
-            setTextColor(0xFFFFFFFF.toInt())
-            textSize = 10f
-            typeface = android.graphics.Typeface.MONOSPACE
-            setBackgroundColor(0xB0101013.toInt())
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-        }
-        val place = params(-2, -2, touchable = true).apply {
+        val view = HudView(this)
+        windows.addView(view, params(-2, -2, touchable = false).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(24)
-            y = dp(24)
-        }
-        windows.addView(view, place)
+            x = dp(6)
+            y = dp(4)
+        })
         monitorView = view
-        drag(view, place)
-        lastBytes = TrafficStats.getTotalRxBytes() + TrafficStats.getTotalTxBytes()
-        refresh.run()
-    }
-
-    private fun stats(): String {
-        val memory = ActivityManager.MemoryInfo()
-        getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
-        val gigabyte = 1024.0 * 1024 * 1024
-        val cpu = (0 until Runtime.getRuntime().availableProcessors()).mapNotNull { core ->
-            runCatching {
-                File("/sys/devices/system/cpu/cpu$core/cpufreq/scaling_cur_freq").readText().trim().toLong() / 1000
-            }.getOrNull()
-        }.maxOrNull()
-        val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val heat = (battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0
-        val hertz = getSystemService(DisplayManager::class.java).getDisplay(0).refreshRate.roundToInt()
-        val bytes = TrafficStats.getTotalRxBytes() + TrafficStats.getTotalTxBytes()
-        val speed = maxOf(0L, bytes - lastBytes) / 1024
-        lastBytes = bytes
-        return String.format(
-            Locale.US,
-            "RAM  %.1f / %.1f GB\nCPU  %s\nBAT  %d%%  %.0f°C\nROM  %.1f GB free\nHZ   %d\nNET  %d KB/s",
-            (memory.totalMem - memory.availMem) / gigabyte, memory.totalMem / gigabyte,
-            if (cpu == null) "n/a" else "$cpu MHz", level, heat,
-            StatFs(Environment.getDataDirectory().path).availableBytes / gigabyte, hertz, speed
-        )
+        reading = thread {
+            val reader = HudReader(applicationContext)
+            try {
+                while (!Thread.currentThread().isInterrupted) {
+                    runCatching { reader.read() }.getOrNull()?.let { data -> main.post { view.show(data) } }
+                    Thread.sleep(1000)
+                }
+            } catch (e: InterruptedException) {
+                // the monitor was switched off
+            } finally {
+                reader.close()
+            }
+        }
     }
 
     private fun showClicker() {
@@ -347,13 +330,13 @@ class OverlayService : Service() {
             NotificationChannel("overlays", "Overlays", NotificationManager.IMPORTANCE_LOW)
         )
         val stop = PendingIntent.getService(
-            this, 1, Intent(this, OverlayService::class.java).setAction(OFF), PendingIntent.FLAG_IMMUTABLE
+            this, 1, Intent(this, OverlayService::class.java).setAction(QUIT), PendingIntent.FLAG_IMMUTABLE
         )
         return Notification.Builder(this, "overlays")
             .setSmallIcon(R.drawable.ic_notification)
             .setLargeIcon(BitmapFactory.decodeResource(resources, R.drawable.notification_large))
-            .setContentTitle("SPLASM overlay is on")
-            .setContentText("Tap Stop to close it.")
+            .setContentTitle("SPLASM is running")
+            .setContentText("Staying on while you play. Tap Stop to close.")
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())
             .build()
     }

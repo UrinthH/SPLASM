@@ -5,6 +5,9 @@
 
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
+    <!-- Lets "Keep SPLASM Running" ask for no battery restrictions when Shizuku is off. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
     <!-- For the crosshair, hardware monitor and auto tapper cards, only when you switch them on. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -51,7 +54,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Crosshair, hardware monitor and auto tap overlays that the user switches on" />
+                android:value="Keeps SPLASM running during games, and shows the overlays that the user switches on" />
         </service>
     </application>
 </manifest>

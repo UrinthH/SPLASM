@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.Display
 import android.widget.Toast
@@ -50,6 +51,10 @@ class TweakController(
 
     fun state(tweak: Tweak): CardState {
         if (busy == tweak) return CardState("Working…", false)
+        if (tweak == Tweak.KEEP_ALIVE) {
+            val on = KeepAlive.enabled(context)
+            return CardState(if (on) "On" else "Off", on)
+        }
         unavailable(tweak)?.let { return CardState(it, false) }
         val overlay = when (tweak) {
             Tweak.CROSSHAIR -> OverlayService.crosshair
@@ -69,6 +74,7 @@ class TweakController(
     fun tap(tweak: Tweak) {
         if (busy != null) return toast("Wait for the current tweak to finish")
         if (unavailable(tweak) != null) return
+        if (tweak == Tweak.KEEP_ALIVE) return keepRunning()
         if (tweak == Tweak.CROSSHAIR) return pickColor()
         if (tweak == Tweak.MONITOR) return overlay(OverlayService.MONITOR)
         if (!Shell.connected) return askForShizuku()
@@ -103,13 +109,19 @@ class TweakController(
                     booster.change(id, "game/$app", "cmd game mode performance $app", "cmd game mode standard $app || true")
                 }
             }
-            Tweak.CROSSHAIR, Tweak.MONITOR -> Unit
+            Tweak.KEEP_ALIVE, Tweak.CROSSHAIR, Tweak.MONITOR -> Unit
         }
     }
 
     fun reset(tweak: Tweak) {
         if (busy != null) return toast("Wait for the current tweak to finish")
         when (tweak) {
+            Tweak.KEEP_ALIVE -> {
+                KeepAlive.set(context, false)
+                OverlayService.stop(context, OverlayService.GUARD)
+                if (Shell.connected) worker.execute { KeepAlive.disallow(context) }
+                return changed()
+            }
             Tweak.CROSSHAIR -> return OverlayService.stop(context, OverlayService.CROSSHAIR)
             Tweak.MONITOR -> return OverlayService.stop(context, OverlayService.MONITOR)
             Tweak.CLICKER -> return OverlayService.stop(context, OverlayService.CLICKER)
@@ -321,6 +333,26 @@ class TweakController(
             booster.execute("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
             activity.runOnUiThread { OverlayService.start(activity, kind, color) }
         }
+    }
+
+    private fun keepRunning() {
+        KeepAlive.set(context, true)
+        OverlayService.start(activity, OverlayService.GUARD)
+        if (Shell.connected) {
+            worker.execute { KeepAlive.allow(context) }
+        } else if (!context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)) {
+            open(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+        }
+        changed()
+        dialog("Keep SPLASM running")
+            .setMessage(KeepAlive.STEPS)
+            .setPositiveButton("Open app settings") { _, _ -> open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun open(action: String) {
+        runCatching { activity.startActivity(Intent(action, Uri.parse("package:${context.packageName}"))) }
     }
 
     private fun askForShizuku() {
