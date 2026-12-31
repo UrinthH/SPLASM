@@ -7,8 +7,8 @@ object KeepAlive {
 
     const val STEPS = "SPLASM now stays running with a notification. Infinix can still close it, so do these once:\n\n" +
         "1. Open recent apps, long-press SPLASM (or tap the small arrow by its name) and tap Lock.\n\n" +
-        "2. Open Phone Master, find Auto-start management and turn SPLASM on.\n\n" +
-        "3. Settings > App management > SPLASM > Battery: allow background activity and turn off Stop app when idle.\n\n" +
+        "2. Long-press the SPLASM icon > App info > Battery: choose Unrestricted, if shown.\n\n" +
+        "3. In Settings, search for \"auto\". If you find Auto-start, turn SPLASM on. If not, skip this.\n\n" +
         "The names can be a little different on your phone."
 
     private fun prefs(context: Context) = context.getSharedPreferences("keep", Context.MODE_PRIVATE)
