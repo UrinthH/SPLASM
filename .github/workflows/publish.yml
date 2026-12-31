@@ -1,0 +1,17 @@
+# Lives on the download branch: offers the signed APK under Artifacts.
+name: Download APK
+
+on:
+  push:
+    branches: [download]
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SPLASM-apk
+          path: SPLASM.apk
+          if-no-files-found: error
