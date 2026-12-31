@@ -21,7 +21,8 @@ data class HudRow(
     val white: Boolean = false
 )
 
-data class HudData(val rows: List<HudRow>, val frametime: Float?, val graph: List<Float>)
+/** [source] says how the frames are counted, so a screenshot shows what is going on. */
+data class HudData(val rows: List<HudRow>, val frametime: Float?, val graph: List<Float>, val source: String = "")
 
 /** Collects the numbers once a second. Frames, CPU load and most temperatures need Shizuku. */
 class HudReader(private val context: Context) {
@@ -67,7 +68,14 @@ class HudReader(private val context: Context) {
             fpsSum += fps
             fpsCount++
         }
-        return HudData(rows(connected, found["gpu"], load, fps), if (fps > 0) (1000 / fps).toFloat() else null, gaps.toList())
+        val source = when {
+            !connected -> "needs Shizuku"
+            layer != null -> "screen"
+            fps > 0 -> "counter"
+            else -> "no data"
+        }
+        val frametime = if (fps > 0) (1000 / fps).toFloat() else null
+        return HudData(rows(connected, found["gpu"], load, fps), frametime, gaps.toList(), source)
     }
 
     fun close() {
@@ -111,10 +119,11 @@ class HudReader(private val context: Context) {
         val times = if (layer != null) presentTimes(dump.orEmpty()) else emptyList()
         val fps = framesPerSecond(times, System.nanoTime())
         quiet = if (fps > 0 || layer == null) 0 else quiet + 1
-        // look for the game's screen again, but not every second
-        if ((layer == null && searchIn-- <= 0) || quiet >= 5) {
+        // look for the game's screen again now and then: games change it between lobby and match
+        if (searchIn-- <= 0 || quiet >= 5) {
             layer = findLayer(target)
-            searchIn = 4
+            searchIn = if (layer == null) 4 else 10
+            if (layer != null) framesBefore = null
             quiet = 0
         }
         if (layer == null) return countFrames(target)
@@ -124,10 +133,11 @@ class HudReader(private val context: Context) {
     }
 
     private fun findLayer(target: String): String? =
-        layersOf(Shell.exec("dumpsys SurfaceFlinger --list").output, target)
+        gameLayers(Shell.exec("dumpsys SurfaceFlinger --list").output, target)
             .take(4)
             .map { it to (presentTimes(Shell.exec("dumpsys SurfaceFlinger --latency '$it'").output).lastOrNull() ?: 0L) }
-            .filter { it.second > 0 }
+            // only a layer that is drawing right now
+            .filter { System.nanoTime() - it.second < 1_500_000_000L }
             .maxByOrNull { it.second }?.first
 
     /** The second way, for phones that give no frame times: count the frames since last second. */
@@ -180,10 +190,10 @@ class HudReader(private val context: Context) {
         if (connected) {
             val now = if (fps > 0) "${fps.roundToInt()}" else "--"
             val average = if (fpsCount > 0) "${(fpsSum / fpsCount).roundToInt()}" else "--"
-            rows.add(HudRow("FPS", PINK, now, "FPS", white = true))
-            rows.add(HudRow("FPS Avg", PINK, average, "FPS", white = true))
+            rows.add(HudRow("Game FPS", PINK, now, "FPS", white = true))
+            rows.add(HudRow("Game FPS Avg", PINK, average, "FPS", white = true))
         } else {
-            rows.add(HudRow("FPS", PINK, "--", "Shizuku", white = true))
+            rows.add(HudRow("Game FPS", PINK, "--", "Shizuku", white = true))
         }
         return rows
     }

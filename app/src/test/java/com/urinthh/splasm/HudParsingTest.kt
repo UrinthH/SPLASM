@@ -42,6 +42,16 @@ class HudParsingTest {
     }
 
     @Test
+    fun onlyTheGameSurfaceCountsAsGameFps() {
+        val list = "com.game/com.game.Main#1\nSurfaceView[com.game/com.game.Main](BLAST)#4\n"
+        assertEquals(listOf("SurfaceView[com.game/com.game.Main](BLAST)#4"), gameLayers(list, "com.game"))
+        assertEquals(listOf("com.mc/com.mc.Main#1"), gameLayers("com.mc/com.mc.Main#1\n", "com.mc"))
+        val dump = "layerName = com.game/com.game.Main#1\ntotalFrames = 900\n" +
+            "layerName = SurfaceView[com.game/com.game.Main](BLAST)#4\ntotalFrames = 400\n"
+        assertEquals(400L, totalFrames(dump, "com.game"))
+    }
+
+    @Test
     fun focusAndFramesByApp() {
         assertEquals("com.tencent.ig", focusedApp("  mCurrentFocus=Window{1a u0 com.tencent.ig/com.epicgames.ue4.GameActivity}"))
         assertNull(focusedApp("  mCurrentFocus=null"))

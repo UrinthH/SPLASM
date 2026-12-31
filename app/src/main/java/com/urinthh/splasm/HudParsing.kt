@@ -74,20 +74,30 @@ fun layersOf(list: String, app: String): List<String> =
         .toList()
         .sortedBy { if ("SurfaceView" in it && "BLAST" in it) 0 else if ("SurfaceView" in it) 1 else 2 }
 
-/** Frames drawn so far by the busiest layer of [app], from "dumpsys SurfaceFlinger --timestats -dump". */
+/**
+ * The layers to measure for a game's FPS. A game that draws in a SurfaceView is only measured there:
+ * its other layers can redraw at the screen's Hz, which is not the game's speed.
+ */
+fun gameLayers(list: String, app: String): List<String> {
+    val all = layersOf(list, app)
+    return all.filter { "SurfaceView" in it }.ifEmpty { all }
+}
+
+/** Frames drawn so far by the game, from "dumpsys SurfaceFlinger --timestats -dump". SurfaceView wins. */
 fun totalFrames(dump: String, app: String): Long? {
-    var ours = false
-    var best: Long? = null
+    var ours: String? = null
+    var surface: Long? = null
+    var other: Long? = null
     for (line in dump.lineSequence()) {
         val text = line.trim()
         if (text.startsWith("layerName")) {
-            ours = "$app/" in text
-        } else if (ours && text.startsWith("totalFrames")) {
-            val frames = text.substringAfter('=').trim().toLongOrNull()
-            if (frames != null && frames > (best ?: -1L)) best = frames
+            ours = text.takeIf { "$app/" in it }
+        } else if (ours != null && text.startsWith("totalFrames")) {
+            val frames = text.substringAfter('=').trim().toLongOrNull() ?: continue
+            if ("SurfaceView" in ours) surface = maxOf(surface ?: 0L, frames) else other = maxOf(other ?: 0L, frames)
         }
     }
-    return best
+    return surface ?: other
 }
 
 /** The app on screen, from the mCurrentFocus line of "dumpsys window". */

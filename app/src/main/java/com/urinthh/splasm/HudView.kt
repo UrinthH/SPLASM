@@ -57,7 +57,7 @@ class HudView(context: Context) : View(context) {
             y += rowHeight
         }
 
-        text(canvas, "Frametime", pad, y, small, 0xFFE8709C.toInt())
+        text(canvas, "Frametime (${data.source})", pad, y, small, 0xFFE8709C.toInt())
         data.frametime?.let {
             val value = String.format(Locale.US, "%.1f ms", it)
             text(canvas, value, fullWidth - pad - small.measureText(value), y, small, 0xFFFFFFFF.toInt())
