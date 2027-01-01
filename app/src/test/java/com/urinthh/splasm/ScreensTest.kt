@@ -56,6 +56,8 @@ class ScreensTest {
         val activity = Robolectric.buildActivity(MainActivity::class.java).create().start().resume().visible().get()
         later(4000)
         val root = (activity.findViewById<ViewGroup>(android.R.id.content)).getChildAt(0) as ViewGroup
+        // a video cannot be drawn here, so a still frame of it stands in
+        root.getChildAt(0).visibility = View.GONE
         root.addView(ImageView(activity).apply {
             setImageBitmap(background())
             scaleType = ImageView.ScaleType.CENTER_CROP
