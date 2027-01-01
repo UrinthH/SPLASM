@@ -131,7 +131,10 @@ class TweakController(
             Tweak.CROSSHAIR -> return OverlayService.stop(context, OverlayService.CROSSHAIR)
             Tweak.MONITOR -> return OverlayService.stop(context, OverlayService.MONITOR)
             Tweak.CLICKER -> return OverlayService.stop(context, OverlayService.CLICKER)
-            Tweak.VOLUME -> return OverlayService.stop(context, OverlayService.VOLUME)
+            Tweak.VOLUME -> {
+                runCatching { Shell.service?.stopBoost() }
+                return OverlayService.stop(context, OverlayService.VOLUME)
+            }
             else -> Unit
         }
         if (!Shell.connected) return askForShizuku()
@@ -140,6 +143,7 @@ class TweakController(
 
     fun resetAll() {
         if (busy != null) return toast("Wait for the current tweak to finish")
+        runCatching { Shell.service?.stopBoost() }
         OverlayService.stop(context, OverlayService.ALL)
         if (booster.active().isEmpty()) return toast("Everything is reset")
         if (!Shell.connected) return askForShizuku()

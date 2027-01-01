@@ -3,4 +3,12 @@ package com.urinthh.splasm;
 interface IShellService {
     void destroy() = 16777114; // the number Shizuku uses to stop the service
     String exec(String command) = 1;
+
+    // the volume booster, run here so it stays on when SPLASM is closed
+    String boost(int method, int level) = 2; // "ok|note" or "failed|why"
+    void boostLevel(int level) = 3;
+    void stopBoost() = 4;
+    String boostState() = 5; // "method|level" while boosting, else empty
+    String boostNote() = 6;
+    String boostDetails() = 7;
 }

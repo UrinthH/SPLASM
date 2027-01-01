@@ -13,7 +13,11 @@ import android.os.Process
  * 2. a gain and limiter effect on everything the phone plays
  * 3. a loudness effect on each app that is playing, found through Shizuku
  */
-class VolumeBoost(private val changed: () -> Unit) {
+class VolumeBoost(
+    /** The audio system's dump, or null without Shizuku. */
+    private val dump: () -> String?,
+    private val changed: () -> Unit = {}
+) {
 
     var method = 1
         private set
@@ -27,9 +31,17 @@ class VolumeBoost(private val changed: () -> Unit) {
     var note = ""
         private set
 
+    @Volatile
+    var running = false
+        private set
+
     private var error = ""
     private val effects = HashMap<Int, AudioEffect>()
     private var scanner: Thread? = null
+
+    /** True when the phone refused every effect. */
+    val failed: Boolean
+        @Synchronized get() = error.isNotEmpty() && effects.isEmpty()
 
     @Synchronized
     fun start(method: Int, decibels: Int) {
@@ -37,8 +49,9 @@ class VolumeBoost(private val changed: () -> Unit) {
         this.method = method
         level = decibels.coerceIn(0, MAX)
         error = ""
+        running = true
         if (method == 3) {
-            note = "Looking for sound…"
+            boostPlaying(dump())
             scanner = Thread { scan() }.also { it.start() }
         } else {
             note = if (attach(0)) "On. Play a sound to hear it." else "Your phone did not allow this method."
@@ -53,6 +66,7 @@ class VolumeBoost(private val changed: () -> Unit) {
 
     @Synchronized
     fun stop() {
+        running = false
         scanner?.interrupt()
         scanner = null
         effects.values.forEach { runCatching { it.release() } }
@@ -96,32 +110,35 @@ class VolumeBoost(private val changed: () -> Unit) {
     private fun scan() {
         try {
             while (!Thread.currentThread().isInterrupted) {
-                val found = if (Shell.connected) {
-                    playingSessions(Shell.exec("dumpsys media.audio_flinger").output, Process.myPid())
-                } else null
+                Thread.sleep(3000)
+                val answer = dump()
                 synchronized(this) {
                     if (Thread.currentThread() !== scanner) return
-                    if (found == null) {
-                        note = "Method 3 needs Shizuku."
-                    } else {
-                        found.filter { it !in effects }.forEach { attach(it) }
-                        note = when {
-                            found.isEmpty() -> "No sound is playing yet."
-                            effects.isEmpty() -> "Your phone did not allow this method."
-                            else -> "Boosting ${effects.size} sound(s)."
-                        }
-                    }
+                    boostPlaying(answer)
                 }
                 changed()
-                Thread.sleep(3000)
             }
         } catch (e: InterruptedException) {
             // switched off
         }
     }
 
+    private fun boostPlaying(answer: String?) {
+        if (answer == null) {
+            note = "Method 3 needs Shizuku."
+            return
+        }
+        val found = playingSessions(answer, Process.myPid())
+        found.filter { it !in effects }.forEach { attach(it) }
+        note = when {
+            found.isEmpty() -> "No sound is playing yet."
+            effects.isEmpty() -> "Your phone did not allow this method."
+            else -> "Boosting ${effects.size} sound(s)."
+        }
+    }
+
     companion object {
-        const val MAX = 30
+        const val MAX = 50
         const val METHODS = 3
     }
 }

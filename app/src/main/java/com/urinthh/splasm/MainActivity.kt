@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
+import android.provider.Settings
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -111,7 +112,15 @@ class MainActivity : Activity() {
             allowed = true
             thread { KeepAlive.allow(applicationContext) }
         }
+        if (shizuku.state == ShizukuLink.State.CONNECTED) restoreSlider()
         refreshCards()
+    }
+
+    /** A booster left running in Shizuku gets its slider back. */
+    private fun restoreSlider() {
+        if (OverlayService.boosting || !Settings.canDrawOverlays(this)) return
+        val running = runCatching { Shell.service?.boostState() }.getOrNull().orEmpty()
+        if (running.isNotEmpty()) runCatching { OverlayService.start(this, OverlayService.VOLUME) }
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()

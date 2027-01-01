@@ -22,7 +22,8 @@ class ShizukuLink(private val activity: Activity, private val onChange: () -> Un
     @Suppress("DEPRECATION")
     private val args by lazy {
         Shizuku.UserServiceArgs(ComponentName(activity.packageName, ShellService::class.java.name))
-            .daemon(false)
+            // stays running when SPLASM is closed, so the volume booster stays on
+            .daemon(true)
             .processNameSuffix("shell")
             .version(activity.packageManager.getPackageInfo(activity.packageName, 0).versionCode)
     }

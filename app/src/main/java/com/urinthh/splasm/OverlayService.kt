@@ -89,8 +89,16 @@ class OverlayService : Service() {
     private var monitorView: HudView? = null
     private var reading: Thread? = null
     private var guard = false
-    private val boost = VolumeBoost { main.post { showBoostState() } }
+    private val boost = BoostControl { main.post { showBoostState() } }
     private var volumeView: VolumePanel? = null
+    private val poll = object : Runnable {
+        override fun run() {
+            if (volumeView == null) return
+            boost.refresh()
+            showBoostState()
+            main.postDelayed(this, 3000)
+        }
+    }
     private var marker: View? = null
     private var bar: LinearLayout? = null
     private var markerParams: WindowManager.LayoutParams? = null
@@ -133,19 +141,20 @@ class OverlayService : Service() {
                 }
                 OFF -> {
                     val kind = intent.getStringExtra("kind") ?: ALL
-                    if (kind == VOLUME || kind == ALL) savedBoost().edit().putBoolean("on", false).apply()
+                    if (kind == VOLUME || kind == ALL) normalSound()
                     hide(kind)
                 }
                 QUIT -> {
                     KeepAlive.set(this, false)
-                    savedBoost().edit().putBoolean("on", false).apply()
+                    normalSound()
                     hide(ALL)
                     hide(GUARD)
                 }
                 // Android restarted the service after closing it
                 else -> {
                     guard = KeepAlive.enabled(this)
-                    if (savedBoost().getBoolean("on", false)) showVolume()
+                    // a booster inside Shizuku is still running by itself
+                    if (savedBoost().getBoolean("on", false) && !savedBoost().getBoolean("stays", false)) showVolume()
                 }
             }
         } catch (e: Exception) {
@@ -180,7 +189,8 @@ class OverlayService : Service() {
         }
         if (kind == GUARD) guard = false
         if (kind == VOLUME || kind == ALL) {
-            boost.stop()
+            main.removeCallbacks(poll)
+            boost.detach()
             volumeView?.let { windows.removeView(it) }
             volumeView = null
         }
@@ -203,7 +213,8 @@ class OverlayService : Service() {
     private fun showVolume() {
         hide(VOLUME)
         val saved = savedBoost()
-        val level = saved.getInt("level", 10)
+        val running = boost.adopt()
+        val level = if (running) boost.level else saved.getInt("level", 10)
         val place = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, true)
         place.gravity = Gravity.TOP or Gravity.START
         place.x = dp(8)
@@ -222,8 +233,13 @@ class OverlayService : Service() {
             override fun nextMethod() {
                 val next = boost.method % VolumeBoost.METHODS + 1
                 savedBoost().edit().putInt("method", next).apply()
-                boost.start(next, boost.level)
-                showBoostState()
+                startBoost(next, boost.level, saved.getBoolean("keep", true))
+            }
+
+            override fun toggleStays() {
+                val keep = !boost.stays
+                savedBoost().edit().putBoolean("keep", keep).apply()
+                startBoost(boost.method, boost.level, keep)
             }
 
             override fun report() = copySoundReport()
@@ -239,13 +255,29 @@ class OverlayService : Service() {
         })
         windows.addView(view, place)
         volumeView = view
-        boost.start(saved.getInt("method", 1), level)
         saved.edit().putBoolean("on", true).apply()
+        if (running) {
+            saved.edit().putBoolean("stays", true).apply()
+            showBoostState()
+        } else {
+            startBoost(saved.getInt("method", 1), level, saved.getBoolean("keep", true))
+        }
+        main.postDelayed(poll, 3000)
+    }
+
+    private fun startBoost(method: Int, level: Int, keep: Boolean) {
+        boost.start(method, level, keep)
+        savedBoost().edit().putBoolean("stays", boost.stays).apply()
         showBoostState()
     }
 
+    private fun normalSound() {
+        boost.stop()
+        savedBoost().edit().putBoolean("on", false).apply()
+    }
+
     private fun showBoostState() {
-        volumeView?.show(boost.method, boost.note)
+        volumeView?.show(boost.method, boost.stays, boost.note)
     }
 
     /** What the phone's audio system says while the sound plays, to find out why a boost is not heard. */

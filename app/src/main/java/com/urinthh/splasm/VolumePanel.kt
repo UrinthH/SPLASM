@@ -20,6 +20,7 @@ class VolumePanel(context: Context, level: Int, private val actions: Actions) : 
         fun level(decibels: Int)
         fun levelChosen(decibels: Int)
         fun nextMethod()
+        fun toggleStays()
         fun report()
         fun off()
         fun move(dx: Int, dy: Int)
@@ -29,6 +30,7 @@ class VolumePanel(context: Context, level: Int, private val actions: Actions) : 
     private val value = text("", 15f)
     private val note = text("", 11f)
     private val method = button("METHOD 1") { actions.nextMethod() }
+    private val stays = button("STAYS ON") { actions.toggleStays() }
     private val panel = LinearLayout(context)
 
     init {
@@ -59,8 +61,9 @@ class VolumePanel(context: Context, level: Int, private val actions: Actions) : 
         panel.addView(note, LayoutParams(dp(230), -2))
         val row = LinearLayout(context)
         row.addView(method)
+        row.addView(stays)
         row.addView(button("REPORT") { actions.report() })
-        row.addView(button("OFF") { actions.off() })
+        row.addView(button("NORMAL") { actions.off() })
         panel.addView(row)
         addView(panel, LayoutParams(-2, -2).apply { topMargin = dp(4) })
 
@@ -68,9 +71,11 @@ class VolumePanel(context: Context, level: Int, private val actions: Actions) : 
         dragOrTap()
     }
 
-    fun show(number: Int, message: String) {
+    fun show(number: Int, keeps: Boolean, message: String) {
         method.text = "METHOD $number"
-        note.text = message
+        stays.text = if (keeps) "STAYS ON" else "STAYS OFF"
+        val after = if (keeps) "Stays on if SPLASM closes." else "Stops if SPLASM closes."
+        note.text = "$message\n$after"
     }
 
     private fun label(level: Int) {
@@ -121,7 +126,7 @@ class VolumePanel(context: Context, level: Int, private val actions: Actions) : 
 
     private fun button(label: String, action: () -> Unit) = text(label, 12f).apply {
         setTextColor(0xFFFF5A5A.toInt())
-        setPadding(0, dp(8), dp(20), dp(4))
+        setPadding(0, dp(8), dp(14), dp(4))
         setOnClickListener { action() }
     }
 
