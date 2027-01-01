@@ -7,6 +7,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -52,7 +54,9 @@ class OverlayService : Service() {
         var clicker = false
             private set
 
-        /** The volume boost in decibels, or zero when off. */
+        /** True while the volume slider is up. */
+        var boosting = false
+            private set
         var volume = 0
             private set
         var onChange: (() -> Unit)? = null
@@ -60,7 +64,7 @@ class OverlayService : Service() {
         @SuppressLint("StaticFieldLeak")
         private var instance: OverlayService? = null
 
-        /** [value] is the crosshair color or the volume boost. */
+        /** [value] is the crosshair color. */
         fun start(context: Context, kind: String, value: Int = 0) {
             context.startForegroundService(
                 Intent(context, OverlayService::class.java).setAction(kind).putExtra("value", value)
@@ -85,7 +89,8 @@ class OverlayService : Service() {
     private var monitorView: HudView? = null
     private var reading: Thread? = null
     private var guard = false
-    private val boost = VolumeBoost()
+    private val boost = VolumeBoost { main.post { showBoostState() } }
+    private var volumeView: VolumePanel? = null
     private var marker: View? = null
     private var bar: LinearLayout? = null
     private var markerParams: WindowManager.LayoutParams? = null
@@ -122,25 +127,25 @@ class OverlayService : Service() {
                 CROSSHAIR -> showCrosshair(intent.getIntExtra("value", 0xFFFF2A2A.toInt()))
                 MONITOR -> showMonitor()
                 CLICKER -> showClicker()
-                VOLUME -> boostVolume(intent.getIntExtra("value", 4))
+                VOLUME -> showVolume()
                 GUARD -> {
                     guard = true
                 }
                 OFF -> {
                     val kind = intent.getStringExtra("kind") ?: ALL
-                    if (kind == VOLUME || kind == ALL) savedBoost().edit().clear().apply()
+                    if (kind == VOLUME || kind == ALL) savedBoost().edit().putBoolean("on", false).apply()
                     hide(kind)
                 }
                 QUIT -> {
                     KeepAlive.set(this, false)
-                    savedBoost().edit().clear().apply()
+                    savedBoost().edit().putBoolean("on", false).apply()
                     hide(ALL)
                     hide(GUARD)
                 }
                 // Android restarted the service after closing it
                 else -> {
                     guard = KeepAlive.enabled(this)
-                    savedBoost().getInt("level", 0).takeIf { it > 0 }?.let { boost.start(it) }
+                    if (savedBoost().getBoolean("on", false)) showVolume()
                 }
             }
         } catch (e: Exception) {
@@ -162,9 +167,10 @@ class OverlayService : Service() {
         crosshair = crosshairView != null
         monitor = monitorView != null
         clicker = marker != null
+        boosting = volumeView != null
         volume = boost.level
         onChange?.invoke()
-        if (!crosshair && !monitor && !clicker && volume == 0 && !guard) stopSelf()
+        if (!crosshair && !monitor && !clicker && !boosting && !guard) stopSelf()
     }
 
     private fun hide(kind: String) {
@@ -173,7 +179,11 @@ class OverlayService : Service() {
             crosshairView = null
         }
         if (kind == GUARD) guard = false
-        if (kind == VOLUME || kind == ALL) boost.stop()
+        if (kind == VOLUME || kind == ALL) {
+            boost.stop()
+            volumeView?.let { windows.removeView(it) }
+            volumeView = null
+        }
         if (kind == MONITOR || kind == ALL) {
             reading?.interrupt()
             reading = null
@@ -189,11 +199,71 @@ class OverlayService : Service() {
         }
     }
 
-    private fun boostVolume(decibels: Int) {
-        if (boost.start(decibels)) {
-            savedBoost().edit().putInt("level", decibels).apply()
-        } else {
-            Toast.makeText(this, "Your phone did not allow the volume booster", Toast.LENGTH_LONG).show()
+    /** A bubble over the game that opens into the boost slider. */
+    private fun showVolume() {
+        hide(VOLUME)
+        val saved = savedBoost()
+        val level = saved.getInt("level", 10)
+        val place = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, true)
+        place.gravity = Gravity.TOP or Gravity.START
+        place.x = dp(8)
+        place.y = resources.displayMetrics.heightPixels * 2 / 5
+        val view = VolumePanel(this, level, object : VolumePanel.Actions {
+            override fun level(decibels: Int) {
+                boost.setLevel(decibels)
+                volume = boost.level
+            }
+
+            override fun levelChosen(decibels: Int) {
+                savedBoost().edit().putInt("level", decibels).apply()
+                update()
+            }
+
+            override fun nextMethod() {
+                val next = boost.method % VolumeBoost.METHODS + 1
+                savedBoost().edit().putInt("method", next).apply()
+                boost.start(next, boost.level)
+                showBoostState()
+            }
+
+            override fun report() = copySoundReport()
+
+            override fun off() = stop(this@OverlayService, VOLUME)
+
+            override fun move(dx: Int, dy: Int) {
+                val panel = volumeView ?: return
+                place.x += dx
+                place.y += dy
+                windows.updateViewLayout(panel, place)
+            }
+        })
+        windows.addView(view, place)
+        volumeView = view
+        boost.start(saved.getInt("method", 1), level)
+        saved.edit().putBoolean("on", true).apply()
+        showBoostState()
+    }
+
+    private fun showBoostState() {
+        volumeView?.show(boost.method, boost.note)
+    }
+
+    /** What the phone's audio system says while the sound plays, to find out why a boost is not heard. */
+    private fun copySoundReport() {
+        if (!Shell.connected) {
+            Toast.makeText(this, "Start Shizuku first, then tap REPORT", Toast.LENGTH_LONG).show()
+            return
+        }
+        val about = boost.describe()
+        thread {
+            val dump = Shell.exec("dumpsys media.audio_flinger").output
+            val text = (listOf("SPLASM sound | ${Build.MODEL} | Android ${Build.VERSION.RELEASE}", about) +
+                soundLines(dump)).joinToString("\n")
+            main.post {
+                getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("SPLASM sound report", text))
+                Toast.makeText(this, "Sound report copied. Paste it in your chat.", Toast.LENGTH_LONG).show()
+            }
         }
     }
 

@@ -3,7 +3,7 @@ package com.urinthh.splasm
 /** Every card in the list on the right. Each text says only what the tweak really does. */
 enum class Tweak(val title: String, val detail: String, val oneShot: Boolean = false, val needsShizuku: Boolean = true) {
     KEEP_ALIVE("Keep SPLASM Running", "Helps stop your phone from closing SPLASM while you play. Tap to see the Infinix steps.", needsShizuku = false),
-    VOLUME("Volume Booster", "Makes all sound louder. Turn it on before opening your game. Loud earphones can hurt your hearing.", needsShizuku = false),
+    VOLUME("Volume Booster", "A floating slider, up to +30 dB. Turn it on before your game. Loud earphones can hurt your hearing.", needsShizuku = false),
     REFRESH("Adjust Refresh Rate", "Keep the screen at one speed: higher for smoothness, lower to save battery."),
     FIXED("Fixed Performance", "Asks the phone to hold a steady speed instead of jumping up and down. Only some phones support it."),
     OPTIMIZE("Optimize System", "Closes background processes now to free memory for your game.", oneShot = true),
