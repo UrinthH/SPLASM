@@ -1,5 +1,6 @@
 package com.urinthh.splasm
 
+import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
@@ -12,6 +13,8 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ImageView
 import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -94,5 +97,49 @@ class ScreensTest {
         field.isAccessible = true
         save(field.get(panel) as View, "panel", background())
         panel.remove()
+    }
+
+    private fun service(action: String) = Robolectric.buildService(
+        OverlayService::class.java, Intent(context, OverlayService::class.java).setAction(action)
+    ).create().startCommand(0, 1)
+
+    /** A killed process gets no goodbye: the next service only hears "revive". */
+    @Test
+    fun theServiceComesBackWithWhatWasOn() {
+        ShadowSettings.setCanDrawOverlays(true)
+        val first = service(OverlayService.MONITOR)
+        assertTrue(OverlayService.monitor)
+        val second = service(OverlayService.REVIVE)
+        assertTrue("the monitor was not put back", OverlayService.monitor)
+
+        // after Stop, nothing comes back
+        second.get().onStartCommand(Intent(context, OverlayService::class.java).setAction("quit"), 0, 2)
+        assertFalse(KeepAlive.enabled(context))
+        val third = service(OverlayService.REVIVE)
+        assertFalse(OverlayService.monitor)
+        third.destroy()
+        second.destroy()
+        first.destroy()
+    }
+
+    @Test
+    fun theReportCanBeMade() {
+        assertTrue(Exits.report(context).startsWith("SPLASM"))
+        Exits.last(context)
+    }
+
+    @Test
+    fun gameSheet() {
+        val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+        val view = GameSheet(activity, "PUBG MOBILE", "native", angleFound = false) {}.view()
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(1120, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(700, View.MeasureSpec.AT_MOST)
+        )
+        view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+        val bitmap = Bitmap.createBitmap(view.measuredWidth, view.measuredHeight, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(bitmap))
+        File("build/screens").mkdirs()
+        File("build/screens/sheet.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }
