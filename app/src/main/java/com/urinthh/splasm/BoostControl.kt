@@ -14,7 +14,7 @@ class BoostControl(changed: () -> Unit) {
     /** True while the booster runs inside Shizuku. */
     var stays = false
         private set
-    var method = 1
+    var mode = VolumeBoost.SMART
         private set
 
     /** The boost in decibels. */
@@ -26,20 +26,20 @@ class BoostControl(changed: () -> Unit) {
 
     val running: Boolean get() = stays || local.running
 
-    fun start(method: Int, decibels: Int, keep: Boolean) {
+    fun start(mode: Int, decibels: Int, keep: Boolean) {
         stop()
-        this.method = method
+        this.mode = mode
         level = decibels.coerceIn(0, VolumeBoost.MAX)
         val shizuku = Shell.service
         if (keep && shizuku != null) {
-            val answer = runCatching { shizuku.boost(method, level) }.getOrNull()
+            val answer = runCatching { shizuku.boost(mode, level) }.getOrNull()
             if (answer?.startsWith("ok|") == true) {
                 stays = true
                 remoteNote = answer.removePrefix("ok|")
                 return
             }
         }
-        local.start(method, level)
+        local.start(mode, level)
     }
 
     /** Takes over a booster still running in Shizuku from before SPLASM was closed. */
@@ -47,7 +47,7 @@ class BoostControl(changed: () -> Unit) {
         val state = runCatching { Shell.service?.boostState() }.getOrNull().orEmpty().split('|')
         val found = state.getOrNull(0)?.toIntOrNull() ?: return false
         local.stop()
-        method = found
+        mode = found
         level = state.getOrNull(1)?.toIntOrNull() ?: 0
         stays = true
         refresh()

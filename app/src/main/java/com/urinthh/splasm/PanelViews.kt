@@ -221,6 +221,9 @@ class ProfileBar(context: Context, private val onPick: (Profile) -> Unit) : View
     private val icons: List<Drawable> = listOf(R.drawable.ic_panel_battery, R.drawable.ic_panel_balance, R.drawable.ic_panel_performance)
         .map { context.getDrawable(it)!!.mutate() }
 
+    // where each one starts and ends, as parts of the width; the longest word gets the most room
+    private val edges = floatArrayOf(0f, 0.3f, 0.61f, 1f)
+
     var chosen = Profile.BALANCE
         set(value) {
             field = value
@@ -237,14 +240,13 @@ class ProfileBar(context: Context, private val onPick: (Profile) -> Unit) : View
     }
 
     override fun onDraw(canvas: Canvas) {
-        val each = width / 3f
         val top = 5 * dp
         val bottom = height - 5 * dp
         val lean = 9 * dp
         for (profile in Profile.values()) {
             val i = profile.ordinal
-            val l = i * each + 2 * dp
-            val r = (i + 1) * each - 2 * dp
+            val l = edges[i] * width + 2 * dp
+            val r = edges[i + 1] * width - 2 * dp
             slant(l, top, r, bottom, lean)
             val on = profile == chosen
             if (on) {
@@ -281,7 +283,7 @@ class ProfileBar(context: Context, private val onPick: (Profile) -> Unit) : View
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_UP) {
-            val index = (event.x / (width / 3f)).toInt().coerceIn(0, 2)
+            val index = (1..2).count { event.x >= edges[it] * width }
             performClick()
             onPick(Profile.values()[index])
         }

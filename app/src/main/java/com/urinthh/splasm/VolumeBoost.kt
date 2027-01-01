@@ -5,13 +5,13 @@ import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import android.os.Process
+import android.annotation.TargetApi
 
 /**
- * Makes sound louder with Android audio effects. Phones differ in which effect they really apply, so
- * there are three methods to try:
- * 1. a loudness effect on everything the phone plays
- * 2. a gain and limiter effect on everything the phone plays
- * 3. a loudness effect on each app that is playing, found through Shizuku
+ * Makes sound louder with an Android audio effect on each app that is playing, found through Shizuku.
+ * That takes in game sound and voice chat. There are two kinds:
+ * SMART lifts quiet sounds such as footsteps and voices, and holds loud ones such as gunshots down.
+ * LOUD raises everything with Android's loudness effect.
  */
 class VolumeBoost(
     /** The audio system's dump, or null without Shizuku. */
@@ -19,7 +19,7 @@ class VolumeBoost(
     private val changed: () -> Unit = {}
 ) {
 
-    var method = 1
+    var mode = SMART
         private set
 
     /** The boost in decibels. */
@@ -44,18 +44,14 @@ class VolumeBoost(
         @Synchronized get() = error.isNotEmpty() && effects.isEmpty()
 
     @Synchronized
-    fun start(method: Int, decibels: Int) {
+    fun start(mode: Int, decibels: Int) {
         stop()
-        this.method = method
+        this.mode = if (mode == LOUD) LOUD else SMART
         level = decibels.coerceIn(0, MAX)
         error = ""
         running = true
-        if (method == 3) {
-            boostPlaying(dump())
-            scanner = Thread { scan() }.also { it.start() }
-        } else {
-            note = if (attach(0)) "On. Play a sound to hear it." else "Your phone did not allow this method."
-        }
+        boostPlaying(dump())
+        scanner = Thread { scan() }.also { it.start() }
     }
 
     @Synchronized
@@ -75,38 +71,63 @@ class VolumeBoost(
 
     @Synchronized
     fun describe(): String =
-        "method=$method level=$level sessions=${effects.keys} " +
+        "mode=$mode level=$level sessions=${effects.keys} " +
+            "kinds=${effects.values.map { it.javaClass.simpleName }} " +
             "control=${effects.values.map { runCatching { it.hasControl() }.getOrNull() }} note=$note error=$error"
 
-    private fun attach(session: Int): Boolean = runCatching {
-        val effect = if (method == 2 && Build.VERSION.SDK_INT >= 28) dynamics(session) else LoudnessEnhancer(session)
+    /** A phone that refuses the SMART effect still gets the loudness one. */
+    private fun attach(session: Int): Boolean =
+        (mode == SMART && Build.VERSION.SDK_INT >= 28 && put(session) { smart(session) }) ||
+            put(session) { LoudnessEnhancer(session) }
+
+    private fun put(session: Int, make: () -> AudioEffect): Boolean = runCatching {
+        val effect = make()
         effects[session] = effect
         gain(effect)
-        effect.setEnabled(true) == AudioEffect.SUCCESS
+        check(effect.setEnabled(true) == AudioEffect.SUCCESS) { "not switched on" }
+        true
     }.getOrElse {
         error = "${it.javaClass.simpleName}: ${it.message}"
+        effects.remove(session)?.let { old -> runCatching { old.release() } }
         false
-    }.also { ok -> if (!ok) effects.remove(session)?.let { runCatching { it.release() } } }
+    }
 
     private fun gain(effect: AudioEffect) {
         if (effect is LoudnessEnhancer) {
             effect.setTargetGain(level * 100)
         } else if (Build.VERSION.SDK_INT >= 28 && effect is DynamicsProcessing) {
-            effect.setInputGainAllChannelsTo(level.toFloat())
+            smartBands(level).forEachIndexed { index, band ->
+                effect.setMbcBandAllChannelsTo(
+                    index,
+                    DynamicsProcessing.MbcBand(
+                        true, band.top, 3f, 90f, band.ratio, band.threshold, 6f, -90f, 1f, 0f, band.gain
+                    )
+                )
+            }
         }
     }
 
-    /** Extra gain with a limiter right under full volume, so loud sounds do not turn into noise. */
-    private fun dynamics(session: Int): AudioEffect {
+    /** A footstep tone, then a compressor (set by [gain]), then a limiter right under full volume. */
+    @TargetApi(28)
+    private fun smart(session: Int): AudioEffect {
         val config = DynamicsProcessing.Config.Builder(
-            DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION, 2, false, 0, false, 0, false, 0, true
+            DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION, 2,
+            true, SMART_TONE.size,
+            true, smartBands(0).size,
+            false, 0,
+            true
         ).build()
         return DynamicsProcessing(0, session, config).apply {
+            val tone = DynamicsProcessing.Eq(true, true, SMART_TONE.size)
+            SMART_TONE.forEachIndexed { index, (top, decibels) ->
+                tone.setBand(index, DynamicsProcessing.EqBand(true, top, decibels))
+            }
+            setPreEqAllChannelsTo(tone)
             setLimiterAllChannelsTo(DynamicsProcessing.Limiter(true, true, 0, 1f, 60f, 10f, -1f, 0f))
         }
     }
 
-    /** Method 3: games start and stop sounds, so look again every few seconds. */
+    /** Games and voice chat start and stop sounds, so look again every few seconds. */
     private fun scan() {
         try {
             while (!Thread.currentThread().isInterrupted) {
@@ -125,20 +146,23 @@ class VolumeBoost(
 
     private fun boostPlaying(answer: String?) {
         if (answer == null) {
-            note = "Method 3 needs Shizuku."
+            note = "Needs Shizuku."
             return
         }
         val found = playingSessions(answer, Process.myPid())
         found.filter { it !in effects }.forEach { attach(it) }
+        val plain = mode == SMART && effects.values.any { it is LoudnessEnhancer }
         note = when {
             found.isEmpty() -> "No sound is playing yet."
-            effects.isEmpty() -> "Your phone did not allow this method."
+            effects.isEmpty() -> "Your phone did not allow the boost."
+            plain -> "Boosting ${effects.size} sound(s). Smart was refused, using Loud."
             else -> "Boosting ${effects.size} sound(s)."
         }
     }
 
     companion object {
-        const val MAX = 50
-        const val METHODS = 3
+        const val MAX = 20
+        const val SMART = 1
+        const val LOUD = 2
     }
 }

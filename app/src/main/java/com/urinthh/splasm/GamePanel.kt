@@ -78,6 +78,7 @@ class GamePanel(
         save = { tweaks.edit().putString("undo", it).commit() }
     )
     private val sound = context.getSharedPreferences("volume", Context.MODE_PRIVATE)
+    private val call = CallVolume(context)
 
     private var handle: EdgeHandle? = null
     private var handleParams: WindowManager.LayoutParams? = null
@@ -98,7 +99,8 @@ class GamePanel(
     private val tools = mutableMapOf<String, ToolTile>()
     private var amount: TextView? = null
     private var slider: SeekBar? = null
-    private var methodChip: TextView? = null
+    private var modeChip: TextView? = null
+    private var callChip: TextView? = null
     private var staysChip: TextView? = null
     private var note: TextView? = null
     private var switching = false
@@ -232,7 +234,8 @@ class GamePanel(
         tools.clear()
         amount = null
         slider = null
-        methodChip = null
+        modeChip = null
+        callChip = null
         staysChip = null
         note = null
         progress = 0f
@@ -423,7 +426,7 @@ class GamePanel(
             setPadding(dp(8), dp(5), dp(8), dp(4))
         }
         val top = LinearLayout(context)
-        top.addView(text("VOLUME BOOST", 9f, 0xFFFFFFFF.toInt()).apply {
+        top.addView(text("SMART VOLUME", 9f, 0xFFFFFFFF.toInt()).apply {
             typeface = context.resources.getFont(R.font.orbitron_bold)
             letterSpacing = 0.1f
             setPadding(dp(6), 0, 0, 0)
@@ -439,7 +442,7 @@ class GamePanel(
             max = VolumeBoost.MAX
             progressTintList = ColorStateList.valueOf(0xFFFF2A2A.toInt())
             thumbTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
-            progressBackgroundTintList = ColorStateList.valueOf(0xFF6A6A72.toInt())
+            progressBackgroundTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
             contentDescription = "Volume boost"
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
@@ -456,12 +459,14 @@ class GamePanel(
         box.addView(slider, LinearLayout.LayoutParams(-1, dp(28)))
 
         val row = LinearLayout(context)
-        methodChip = chip("METHOD 3", ::nextMethod)
+        modeChip = chip("SMART", ::switchMode)
+        callChip = chip("CALL MAX", ::toggleCall)
         staysChip = chip("STAYS ON", ::toggleStays)
-        for (view in listOf(methodChip!!, staysChip!!, chip("REPORT", ::soundReport), chip("NORMAL", ::normal))) {
+        val chips = listOf(modeChip!!, callChip!!, staysChip!!, chip("REPORT", ::soundReport), chip("NORMAL", ::normal))
+        for (view in chips) {
             row.addView(view, LinearLayout.LayoutParams(0, dp(22), 1f).apply {
-                leftMargin = dp(3)
-                rightMargin = dp(3)
+                leftMargin = dp(2)
+                rightMargin = dp(2)
             })
         }
         box.addView(row)
@@ -481,10 +486,15 @@ class GamePanel(
         includeFontPadding = false
     }
 
-    private fun chip(label: String, action: () -> Unit) = text(label, 9.5f, 0xFFFFFFFF.toInt()).apply {
+    private fun chip(label: String, action: () -> Unit) = text(label, 9f, 0xFFFFFFFF.toInt()).apply {
         gravity = Gravity.CENTER
-        background = box(0xFF1C070A.toInt(), 0x99FF2A2A.toInt(), 5)
+        light(this, false)
         setOnClickListener { action() }
+    }
+
+    private fun light(chip: TextView, on: Boolean) {
+        chip.background =
+            if (on) box(0xFF8E0E14.toInt(), 0xFFFF6A6A.toInt(), 5) else box(0xFF1C070A.toInt(), 0x99FF2A2A.toInt(), 5)
     }
 
     private fun box(color: Int, edge: Int, radius: Int) = GradientDrawable().apply {
@@ -667,7 +677,9 @@ class GamePanel(
 
     // ---- volume boost ----
 
-    private fun method() = if (boost.running) boost.method else sound.getInt("method", 3)
+    private fun mode() = if (boost.running) boost.mode else sound.getInt("mode", VolumeBoost.SMART)
+
+    private fun callMax() = sound.getBoolean("call", true)
 
     private fun keeps() = if (boost.running) boost.stays else sound.getBoolean("keep", true)
 
@@ -678,16 +690,24 @@ class GamePanel(
             bar.progress = if (on) boost.level else 0
             amount?.text = if (on) "+${boost.level} dB" else "NORMAL"
         }
-        methodChip?.text = "METHOD ${method()}"
+        modeChip?.let {
+            it.text = if (mode() == VolumeBoost.LOUD) "LOUD" else "SMART"
+            light(it, mode() == VolumeBoost.SMART)
+        }
+        callChip?.let {
+            it.text = if (callMax()) "CALL MAX" else "CALL OFF"
+            light(it, callMax())
+        }
         staysChip?.text = if (keeps()) "STAYS ON" else "STAYS OFF"
-        note?.text = if (on) boost.note else "Slide up to boost. Loud earphones can hurt your ears."
+        note?.text = if (on) boost.note else "Lifts footsteps and voice chat. Loud earphones hurt ears."
     }
 
-    private fun startBoost(method: Int, level: Int, keep: Boolean) {
-        boost.start(method, level, keep)
+    private fun startBoost(mode: Int, level: Int, keep: Boolean) {
+        boost.start(mode, level, keep)
         sound.edit()
-            .putInt("method", method).putInt("level", level).putBoolean("keep", keep)
+            .putInt("mode", mode).putInt("level", level).putBoolean("keep", keep)
             .putBoolean("stays", boost.stays).putBoolean("on", true).apply()
+        if (callMax()) call.raise()
         showSound()
         host.changed()
     }
@@ -700,26 +720,35 @@ class GamePanel(
                 sound.edit().putInt("level", level).apply()
                 showSound()
             }
-            else -> startBoost(method(), level, keeps())
+            else -> startBoost(mode(), level, keeps())
         }
     }
 
-    private fun nextMethod() {
-        val next = method() % VolumeBoost.METHODS + 1
+    private fun switchMode() {
+        val next = if (mode() == VolumeBoost.SMART) VolumeBoost.LOUD else VolumeBoost.SMART
         if (boost.running) startBoost(next, boost.level, keeps())
-        else sound.edit().putInt("method", next).apply()
+        else sound.edit().putInt("mode", next).apply()
+        showSound()
+    }
+
+    /** Call volume at its highest while the boost is on. */
+    private fun toggleCall() {
+        val on = !callMax()
+        sound.edit().putBoolean("call", on).apply()
+        if (!on) call.restore() else if (boost.running) call.raise()
         showSound()
     }
 
     private fun toggleStays() {
         val keep = !keeps()
-        if (boost.running) startBoost(boost.method, boost.level, keep)
+        if (boost.running) startBoost(boost.mode, boost.level, keep)
         else sound.edit().putBoolean("keep", keep).apply()
         showSound()
     }
 
     private fun normal() {
         boost.stop()
+        call.restore()
         sound.edit().putBoolean("on", false).apply()
         showSound()
         host.changed()

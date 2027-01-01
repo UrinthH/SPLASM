@@ -15,8 +15,8 @@ class ShellService : IShellService.Stub() {
 
     override fun exec(command: String): String = shell(command)
 
-    override fun boost(method: Int, level: Int): String {
-        sound.start(method, level)
+    override fun boost(mode: Int, level: Int): String {
+        sound.start(mode, level)
         if (!sound.failed) return "ok|${sound.note}"
         val why = sound.describe()
         sound.stop()
@@ -27,7 +27,7 @@ class ShellService : IShellService.Stub() {
 
     override fun stopBoost() = sound.stop()
 
-    override fun boostState(): String = if (sound.running) "${sound.method}|${sound.level}" else ""
+    override fun boostState(): String = if (sound.running) "${sound.mode}|${sound.level}" else ""
 
     override fun boostNote(): String = sound.note
 

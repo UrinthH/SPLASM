@@ -146,6 +146,7 @@ class TweakController(
     fun resetAll() {
         if (busy != null) return toast("Wait for the current tweak to finish")
         runCatching { Shell.service?.stopBoost() }
+        CallVolume(context).restore()
         OverlayService.stop(context, OverlayService.ALL)
         if (booster.active().isEmpty()) return toast("Everything is reset")
         if (!Shell.connected) return askForShizuku()

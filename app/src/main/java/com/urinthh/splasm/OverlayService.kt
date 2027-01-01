@@ -15,6 +15,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -92,6 +93,7 @@ class OverlayService : Service() {
     private var monitorView: HudView? = null
     private var reading: Thread? = null
     private var guard = false
+    private var modes: Any? = null
     private val boost = BoostControl {}
     private lateinit var panel: GamePanel
     private var marker: View? = null
@@ -134,6 +136,13 @@ class OverlayService : Service() {
             override fun changed() = update()
         })
         registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        if (Build.VERSION.SDK_INT >= 31) {
+            val listener = AudioManager.OnModeChangedListener { mode ->
+                if (mode == AudioManager.MODE_IN_COMMUNICATION) main.postDelayed(::keepCallLoud, 800)
+            }
+            getSystemService(AudioManager::class.java).addOnModeChangedListener(mainExecutor, listener)
+            modes = listener
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -161,7 +170,8 @@ class OverlayService : Service() {
                 }
                 OFF -> {
                     val kind = intent.getStringExtra("kind") ?: ALL
-                    if (kind == ALL) normalSound()
+                    // without the panel there is no slider left to switch the boost off
+                    if (kind == ALL || kind == PANEL) normalSound()
                     if (kind == PANEL) panel.remove() else hide(kind)
                 }
                 QUIT -> {
@@ -190,6 +200,11 @@ class OverlayService : Service() {
         boost.detach()
         hide(ALL)
         unregisterReceiver(screenOff)
+        if (Build.VERSION.SDK_INT >= 31) {
+            (modes as? AudioManager.OnModeChangedListener)?.let {
+                getSystemService(AudioManager::class.java).removeOnModeChangedListener(it)
+            }
+        }
         instance = null
         update()
         super.onDestroy()
@@ -234,12 +249,19 @@ class OverlayService : Service() {
     private fun restoreBoost() {
         val saved = getSharedPreferences("volume", Context.MODE_PRIVATE)
         if (saved.getBoolean("on", false) && !saved.getBoolean("stays", false)) {
-            boost.start(saved.getInt("method", 3), saved.getInt("level", 10), keep = false)
+            boost.start(saved.getInt("mode", VolumeBoost.SMART), saved.getInt("level", 10), keep = false)
         }
+    }
+
+    /** Voice chat just started, or the sound moved to your earphones: keep the call volume up. */
+    private fun keepCallLoud() {
+        val saved = getSharedPreferences("volume", Context.MODE_PRIVATE)
+        if (saved.getBoolean("on", false) && saved.getBoolean("call", true)) CallVolume(this).raise()
     }
 
     private fun normalSound() {
         boost.stop()
+        CallVolume(this).restore()
         getSharedPreferences("volume", Context.MODE_PRIVATE).edit().putBoolean("on", false).apply()
     }
 
