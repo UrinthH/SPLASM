@@ -7,8 +7,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -21,6 +19,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -30,19 +29,23 @@ import android.widget.TextView
 import android.widget.Toast
 import kotlin.concurrent.thread
 
-/** Keeps SPLASM running, boosts the volume, and draws the crosshair, monitor and auto tapper over other apps. */
+/** Keeps SPLASM running, and draws the Game Panel, crosshair, monitor and auto tapper over other apps. */
 class OverlayService : Service() {
 
     companion object {
         const val CROSSHAIR = "crosshair"
         const val MONITOR = "monitor"
         const val CLICKER = "clicker"
-        const val VOLUME = "volume"
+        /** The swipe bar of the Game Panel. */
+        const val PANEL = "panel"
+
+        /** The swipe bar, with the panel pulled out. */
+        const val OPEN = "open"
 
         /** Draws nothing: only keeps SPLASM running. */
         const val GUARD = "guard"
 
-        /** Every overlay and the booster. Keep running is left as it is. */
+        /** Every overlay and the booster. Keep running and the swipe bar are left as they are. */
         const val ALL = "all"
         private const val OFF = "off"
         private const val QUIT = "quit"
@@ -54,11 +57,6 @@ class OverlayService : Service() {
         var clicker = false
             private set
 
-        /** True while the volume slider is up. */
-        var boosting = false
-            private set
-        var volume = 0
-            private set
         var onChange: (() -> Unit)? = null
 
         @SuppressLint("StaticFieldLeak")
@@ -76,6 +74,11 @@ class OverlayService : Service() {
             context.startService(Intent(context, OverlayService::class.java).setAction(OFF).putExtra("kind", kind))
         }
 
+        /** The swipe bar stays out of the way while SPLASM is on screen. */
+        fun appVisible(visible: Boolean) {
+            instance?.panel?.setHandleVisible(!visible)
+        }
+
         /** Stops the tapping while you are inside SPLASM. */
         fun pauseClicker() {
             instance?.setTapping(false)
@@ -89,16 +92,8 @@ class OverlayService : Service() {
     private var monitorView: HudView? = null
     private var reading: Thread? = null
     private var guard = false
-    private val boost = BoostControl { main.post { showBoostState() } }
-    private var volumeView: VolumePanel? = null
-    private val poll = object : Runnable {
-        override fun run() {
-            if (volumeView == null) return
-            boost.refresh()
-            showBoostState()
-            main.postDelayed(this, 3000)
-        }
-    }
+    private val boost = BoostControl {}
+    private lateinit var panel: GamePanel
     private var marker: View? = null
     private var bar: LinearLayout? = null
     private var markerParams: WindowManager.LayoutParams? = null
@@ -121,6 +116,23 @@ class OverlayService : Service() {
         super.onCreate()
         windows = getSystemService(WindowManager::class.java)
         instance = this
+        panel = GamePanel(this, windows, boost, object : GamePanel.Host {
+            override val monitorOn get() = monitorView != null
+            override val crosshairOn get() = crosshairView != null
+
+            override fun monitor(on: Boolean) {
+                if (on) showMonitor() else hide(MONITOR)
+                update()
+            }
+
+            override fun crosshair(on: Boolean) {
+                if (on) showCrosshair(PanelPrefs.of(this@OverlayService).getInt("color", 0xFFFF2A2A.toInt()))
+                else hide(CROSSHAIR)
+                update()
+            }
+
+            override fun changed() = update()
+        })
         registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
     }
 
@@ -132,39 +144,50 @@ class OverlayService : Service() {
         }
         try {
             when (intent?.action) {
-                CROSSHAIR -> showCrosshair(intent.getIntExtra("value", 0xFFFF2A2A.toInt()))
+                CROSSHAIR -> {
+                    val color = intent.getIntExtra("value", 0xFFFF2A2A.toInt())
+                    PanelPrefs.of(this).edit().putInt("color", color).apply()
+                    showCrosshair(color)
+                }
                 MONITOR -> showMonitor()
                 CLICKER -> showClicker()
-                VOLUME -> showVolume()
+                PANEL -> showPanel()
+                OPEN -> {
+                    showPanel()
+                    panel.open()
+                }
                 GUARD -> {
                     guard = true
                 }
                 OFF -> {
                     val kind = intent.getStringExtra("kind") ?: ALL
-                    if (kind == VOLUME || kind == ALL) normalSound()
-                    hide(kind)
+                    if (kind == ALL) normalSound()
+                    if (kind == PANEL) panel.remove() else hide(kind)
                 }
                 QUIT -> {
                     KeepAlive.set(this, false)
                     normalSound()
+                    panel.remove()
                     hide(ALL)
                     hide(GUARD)
                 }
                 // Android restarted the service after closing it
                 else -> {
                     guard = KeepAlive.enabled(this)
-                    // a booster inside Shizuku is still running by itself
-                    if (savedBoost().getBoolean("on", false) && !savedBoost().getBoolean("stays", false)) showVolume()
+                    if (PanelPrefs.enabled(this)) showPanel()
+                    restoreBoost()
                 }
             }
         } catch (e: Exception) {
             Toast.makeText(this, "Allow SPLASM to display over other apps", Toast.LENGTH_LONG).show()
         }
         update()
-        return if (guard) START_STICKY else START_NOT_STICKY
+        return if (guard || panel.shown) START_STICKY else START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        panel.remove()
+        boost.detach()
         hide(ALL)
         unregisterReceiver(screenOff)
         instance = null
@@ -176,10 +199,8 @@ class OverlayService : Service() {
         crosshair = crosshairView != null
         monitor = monitorView != null
         clicker = marker != null
-        boosting = volumeView != null
-        volume = boost.level
         onChange?.invoke()
-        if (!crosshair && !monitor && !clicker && !boosting && !guard) stopSelf()
+        if (!crosshair && !monitor && !clicker && !boost.running && !panel.shown && !guard) stopSelf()
     }
 
     private fun hide(kind: String) {
@@ -188,12 +209,6 @@ class OverlayService : Service() {
             crosshairView = null
         }
         if (kind == GUARD) guard = false
-        if (kind == VOLUME || kind == ALL) {
-            main.removeCallbacks(poll)
-            boost.detach()
-            volumeView?.let { windows.removeView(it) }
-            volumeView = null
-        }
         if (kind == MONITOR || kind == ALL) {
             reading?.interrupt()
             reading = null
@@ -209,97 +224,24 @@ class OverlayService : Service() {
         }
     }
 
-    /** A bubble over the game that opens into the boost slider. */
-    private fun showVolume() {
-        hide(VOLUME)
-        val saved = savedBoost()
-        val running = boost.adopt()
-        val level = if (running) boost.level else saved.getInt("level", 10)
-        val place = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, true)
-        place.gravity = Gravity.TOP or Gravity.START
-        place.x = dp(8)
-        place.y = resources.displayMetrics.heightPixels * 2 / 5
-        val view = VolumePanel(this, level, object : VolumePanel.Actions {
-            override fun level(decibels: Int) {
-                boost.setLevel(decibels)
-                volume = boost.level
-            }
-
-            override fun levelChosen(decibels: Int) {
-                savedBoost().edit().putInt("level", decibels).apply()
-                update()
-            }
-
-            override fun nextMethod() {
-                val next = boost.method % VolumeBoost.METHODS + 1
-                savedBoost().edit().putInt("method", next).apply()
-                startBoost(next, boost.level, saved.getBoolean("keep", true))
-            }
-
-            override fun toggleStays() {
-                val keep = !boost.stays
-                savedBoost().edit().putBoolean("keep", keep).apply()
-                startBoost(boost.method, boost.level, keep)
-            }
-
-            override fun report() = copySoundReport()
-
-            override fun off() = stop(this@OverlayService, VOLUME)
-
-            override fun move(dx: Int, dy: Int) {
-                val panel = volumeView ?: return
-                place.x += dx
-                place.y += dy
-                windows.updateViewLayout(panel, place)
-            }
-        })
-        windows.addView(view, place)
-        volumeView = view
-        saved.edit().putBoolean("on", true).apply()
-        if (running) {
-            saved.edit().putBoolean("stays", true).apply()
-            showBoostState()
-        } else {
-            startBoost(saved.getInt("method", 1), level, saved.getBoolean("keep", true))
-        }
-        main.postDelayed(poll, 3000)
+    private fun showPanel() {
+        if (!Settings.canDrawOverlays(this)) return
+        panel.showHandle()
+        panel.setHandleVisible(!MainActivity.visible)
     }
 
-    private fun startBoost(method: Int, level: Int, keep: Boolean) {
-        boost.start(method, level, keep)
-        savedBoost().edit().putBoolean("stays", boost.stays).apply()
-        showBoostState()
+    /** A booster that ran inside SPLASM starts again. One inside Shizuku never stopped. */
+    private fun restoreBoost() {
+        val saved = getSharedPreferences("volume", Context.MODE_PRIVATE)
+        if (saved.getBoolean("on", false) && !saved.getBoolean("stays", false)) {
+            boost.start(saved.getInt("method", 3), saved.getInt("level", 10), keep = false)
+        }
     }
 
     private fun normalSound() {
         boost.stop()
-        savedBoost().edit().putBoolean("on", false).apply()
+        getSharedPreferences("volume", Context.MODE_PRIVATE).edit().putBoolean("on", false).apply()
     }
-
-    private fun showBoostState() {
-        volumeView?.show(boost.method, boost.stays, boost.note)
-    }
-
-    /** What the phone's audio system says while the sound plays, to find out why a boost is not heard. */
-    private fun copySoundReport() {
-        if (!Shell.connected) {
-            Toast.makeText(this, "Start Shizuku first, then tap REPORT", Toast.LENGTH_LONG).show()
-            return
-        }
-        val about = boost.describe()
-        thread {
-            val dump = Shell.exec("dumpsys media.audio_flinger").output
-            val text = (listOf("SPLASM sound | ${Build.MODEL} | Android ${Build.VERSION.RELEASE}", about) +
-                soundLines(dump)).joinToString("\n")
-            main.post {
-                getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText("SPLASM sound report", text))
-                Toast.makeText(this, "Sound report copied. Paste it in your chat.", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    private fun savedBoost() = getSharedPreferences("volume", Context.MODE_PRIVATE)
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 

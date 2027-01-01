@@ -2,8 +2,8 @@ package com.urinthh.splasm
 
 /** Every card in the list on the right. Each text says only what the tweak really does. */
 enum class Tweak(val title: String, val detail: String, val oneShot: Boolean = false, val needsShizuku: Boolean = true) {
+    PANEL("Game Panel", "Swipe right on the thin bar at the left edge. Volume boost and the FPS monitor are in there. Tap to open it.", needsShizuku = false),
     KEEP_ALIVE("Keep SPLASM Running", "Helps stop your phone from closing SPLASM while you play. Tap to see the Infinix steps.", needsShizuku = false),
-    VOLUME("Volume Booster", "A floating slider up to +50 dB that can stay on after SPLASM closes. Loud earphones can hurt your hearing.", needsShizuku = false),
     REFRESH("Adjust Refresh Rate", "Keep the screen at one speed: higher for smoothness, lower to save battery."),
     FIXED("Fixed Performance", "Asks the phone to hold a steady speed instead of jumping up and down. Only some phones support it."),
     OPTIMIZE("Optimize System", "Closes background processes now to free memory for your game.", oneShot = true),
@@ -19,7 +19,6 @@ enum class Tweak(val title: String, val detail: String, val oneShot: Boolean = f
     CACHE("Clear App Caches", "Deletes temporary cache files of all apps. Accounts and saved data stay.", oneShot = true),
     DNS("Custom DNS", "Uses a private DNS for privacy or ad blocking. Reset it if the internet stops."),
     CROSSHAIR("Crosshair Overlay", "Draws a crosshair in the middle of the screen. Some games treat overlays as cheating.", needsShizuku = false),
-    MONITOR("Hardware Monitor", "PC-style FPS, frametime, CPU, RAM and temperatures at the top left. Touches pass through.", needsShizuku = false),
     CLICKER("Auto Click & Swipe", "Taps or swipes one spot on a timer. Many online games ban accounts for this."),
     GAME_MODE("Native Game Mode", "Android 12+. Asks for performance mode for the app you pick, if it supports it.")
 }

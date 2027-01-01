@@ -24,6 +24,8 @@ class BoostControl(changed: () -> Unit) {
 
     val note: String get() = if (stays) remoteNote else local.note
 
+    val running: Boolean get() = stays || local.running
+
     fun start(method: Int, decibels: Int, keep: Boolean) {
         stop()
         this.method = method

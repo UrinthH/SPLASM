@@ -112,15 +112,7 @@ class MainActivity : Activity() {
             allowed = true
             thread { KeepAlive.allow(applicationContext) }
         }
-        if (shizuku.state == ShizukuLink.State.CONNECTED) restoreSlider()
         refreshCards()
-    }
-
-    /** A booster left running in Shizuku gets its slider back. */
-    private fun restoreSlider() {
-        if (OverlayService.boosting || !Settings.canDrawOverlays(this)) return
-        val running = runCatching { Shell.service?.boostState() }.getOrNull().orEmpty()
-        if (running.isNotEmpty()) runCatching { OverlayService.start(this, OverlayService.VOLUME) }
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
@@ -146,6 +138,11 @@ class MainActivity : Activity() {
         val left = FrameLayout.LayoutParams(dp(72), dp(4 * 64), Gravity.START or Gravity.CENTER_VERTICAL)
         left.leftMargin = dp(14)
         ui.addView(selector, left)
+
+        // the app's name, in the open space over the middle of the background
+        val name = FrameLayout.LayoutParams(dp(290), dp(84), Gravity.CENTER)
+        name.bottomMargin = dp(132)
+        ui.addView(Wordmark(this), name)
 
         launchButton = LaunchButton(this)
         launchButton.setOnClickListener { optimizeAndLaunch() }
@@ -298,6 +295,11 @@ class MainActivity : Activity() {
         loadGames()
         OverlayService.pauseClicker()
         if (KeepAlive.enabled(this)) runCatching { OverlayService.start(this, OverlayService.GUARD) }
+        OverlayService.appVisible(true)
+        if (PanelPrefs.enabled(this) && Settings.canDrawOverlays(this)) {
+            runCatching { OverlayService.start(this, OverlayService.PANEL) }
+        }
+        refreshCards()
         shizuku.refresh()
         player = ExoPlayer.Builder(this).build().also {
             it.setVideoTextureView(video)
@@ -315,6 +317,7 @@ class MainActivity : Activity() {
     override fun onStop() {
         started = false
         visible = false
+        OverlayService.appVisible(false)
         root.removeCallbacks(showVideo)
         pendingLaunch?.let {
             root.removeCallbacks(it)

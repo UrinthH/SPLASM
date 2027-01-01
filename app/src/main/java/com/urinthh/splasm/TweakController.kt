@@ -2,8 +2,6 @@ package com.urinthh.splasm
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -57,13 +55,14 @@ class TweakController(
             val on = KeepAlive.enabled(context)
             return CardState(if (on) "On" else "Off", on)
         }
-        unavailable(tweak)?.let { return CardState(it, false) }
-        if (tweak == Tweak.VOLUME && OverlayService.boosting) {
-            return CardState("Active: +${OverlayService.volume} dB", true)
+        if (tweak == Tweak.PANEL) {
+            if (!Settings.canDrawOverlays(context)) return CardState("Tap to turn on", false)
+            val on = PanelPrefs.enabled(context)
+            return CardState(if (on) "On" else "Off", on)
         }
+        unavailable(tweak)?.let { return CardState(it, false) }
         val overlay = when (tweak) {
             Tweak.CROSSHAIR -> OverlayService.crosshair
-            Tweak.MONITOR -> OverlayService.monitor
             Tweak.CLICKER -> OverlayService.clicker
             else -> false
         }
@@ -81,13 +80,16 @@ class TweakController(
         if (unavailable(tweak) != null) return
         if (tweak == Tweak.KEEP_ALIVE) return keepRunning()
         if (tweak == Tweak.CROSSHAIR) return pickColor()
-        if (tweak == Tweak.MONITOR) return monitor()
-        if (tweak == Tweak.VOLUME) return overlay(OverlayService.VOLUME)
+        if (tweak == Tweak.PANEL) {
+            PanelPrefs.setEnabled(context, true)
+            return overlay(OverlayService.OPEN)
+        }
         if (!Shell.connected) return askForShizuku()
         val id = tweak.name
         when (tweak) {
             Tweak.REFRESH -> pickRefresh()
             Tweak.FIXED -> work(tweak) {
+                booster.reset(PROFILE)
                 booster.change(id, "power/fixed", "cmd power set-fixed-performance-mode-enabled true",
                     "cmd power set-fixed-performance-mode-enabled false")
             }
@@ -115,7 +117,7 @@ class TweakController(
                     booster.change(id, "game/$app", "cmd game mode performance $app", "cmd game mode standard $app || true")
                 }
             }
-            Tweak.KEEP_ALIVE, Tweak.CROSSHAIR, Tweak.MONITOR, Tweak.VOLUME -> Unit
+            Tweak.PANEL, Tweak.KEEP_ALIVE, Tweak.CROSSHAIR -> Unit
         }
     }
 
@@ -129,11 +131,11 @@ class TweakController(
                 return changed()
             }
             Tweak.CROSSHAIR -> return OverlayService.stop(context, OverlayService.CROSSHAIR)
-            Tweak.MONITOR -> return OverlayService.stop(context, OverlayService.MONITOR)
             Tweak.CLICKER -> return OverlayService.stop(context, OverlayService.CLICKER)
-            Tweak.VOLUME -> {
-                runCatching { Shell.service?.stopBoost() }
-                return OverlayService.stop(context, OverlayService.VOLUME)
+            Tweak.PANEL -> {
+                PanelPrefs.setEnabled(context, false)
+                OverlayService.stop(context, OverlayService.PANEL)
+                return changed()
             }
             else -> Unit
         }
@@ -252,6 +254,7 @@ class TweakController(
         choose("Screen refresh rate", rates.map { "$it Hz" }) { index ->
             val hertz = rates[index]
             work(Tweak.REFRESH, "$hertz Hz") {
+                booster.reset(PROFILE)
                 listOf("peak_refresh_rate", "min_refresh_rate")
                     .map { booster.setting(Tweak.REFRESH.name, "system", it, "$hertz.0") }.all { it }
             }
@@ -344,24 +347,6 @@ class TweakController(
             booster.execute("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
             activity.runOnUiThread { OverlayService.start(activity, kind, color) }
         }
-    }
-
-    /** Turns the monitor on. If a game showed no FPS, offers what Android answered, to be looked at. */
-    private fun monitor() {
-        val report = HudReader.savedReport(context)
-        if (!OverlayService.monitor || report == null || activity.isFinishing || activity.isDestroyed) {
-            HudReader.forgetReport(context)
-            return overlay(OverlayService.MONITOR)
-        }
-        dialog("Game FPS was not found")
-            .setMessage("Copy the report and paste it in your chat with Claude, so it can be fixed for your phone.")
-            .setPositiveButton("Copy report") { _, _ ->
-                context.getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText("SPLASM FPS report", report))
-                toast("Report copied. Paste it in the chat.")
-            }
-            .setNegativeButton("Close", null)
-            .show()
     }
 
     private fun keepRunning() {

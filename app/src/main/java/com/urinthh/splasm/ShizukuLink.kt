@@ -1,7 +1,7 @@
 package com.urinthh.splasm
 
-import android.app.Activity
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
@@ -11,7 +11,7 @@ import android.widget.Toast
 import rikka.shizuku.Shizuku
 
 /** Keeps track of Shizuku and of the small service SPLASM runs through it. */
-class ShizukuLink(private val activity: Activity, private val onChange: () -> Unit) {
+class ShizukuLink(private val context: Context, private val onChange: () -> Unit) {
 
     enum class State { NOT_INSTALLED, NOT_RUNNING, OUTDATED, NEEDS_PERMISSION, CONNECTING, CONNECTED }
 
@@ -21,11 +21,11 @@ class ShizukuLink(private val activity: Activity, private val onChange: () -> Un
 
     @Suppress("DEPRECATION")
     private val args by lazy {
-        Shizuku.UserServiceArgs(ComponentName(activity.packageName, ShellService::class.java.name))
+        Shizuku.UserServiceArgs(ComponentName(context.packageName, ShellService::class.java.name))
             // stays running when SPLASM is closed, so the volume booster stays on
             .daemon(true)
             .processNameSuffix("shell")
-            .version(activity.packageManager.getPackageInfo(activity.packageName, 0).versionCode)
+            .version(context.packageManager.getPackageInfo(context.packageName, 0).versionCode)
     }
 
     private val connection = object : ServiceConnection {
@@ -102,13 +102,13 @@ class ShizukuLink(private val activity: Activity, private val onChange: () -> Un
     }
 
     private fun installed() =
-        runCatching { activity.packageManager.getPackageInfo(PACKAGE, 0) }.isSuccess
+        runCatching { context.packageManager.getPackageInfo(PACKAGE, 0) }.isSuccess
 
-    private fun openShizuku() = open(activity.packageManager.getLaunchIntentForPackage(PACKAGE))
+    private fun openShizuku() = open(context.packageManager.getLaunchIntentForPackage(PACKAGE))
 
     private fun open(intent: Intent?) {
-        if (intent == null || runCatching { activity.startActivity(intent) }.isFailure) {
-            Toast.makeText(activity, "Open the Shizuku app", Toast.LENGTH_SHORT).show()
+        if (intent == null || runCatching { context.startActivity(intent) }.isFailure) {
+            Toast.makeText(context, "Open the Shizuku app", Toast.LENGTH_SHORT).show()
         }
     }
 
