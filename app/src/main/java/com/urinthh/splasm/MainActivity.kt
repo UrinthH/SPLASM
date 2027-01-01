@@ -43,6 +43,7 @@ class MainActivity : Activity() {
     private lateinit var shizuku: ShizukuLink
     private lateinit var pill: StatusPill
     private lateinit var tweaks: TweakController
+    private val sheet by lazy { Sheet(this) }
     private lateinit var tweakList: TweakList
     private var allowed = false
 
@@ -73,7 +74,7 @@ class MainActivity : Activity() {
         }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> root.post { fill() } }
         shizuku = ShizukuLink(this) { onShizukuChange() }
-        tweaks = TweakController(this, { selected }, { shizuku.fix() }, { refreshCards() })
+        tweaks = TweakController(this, { selected }, { shizuku.fix() }, { refreshCards() }, sheet)
         buildControls()
         setContentView(root)
         OverlayService.onChange = { refreshCards() }
@@ -172,6 +173,7 @@ class MainActivity : Activity() {
             }
         }
         root.addView(ui, FrameLayout.LayoutParams(-1, -1))
+        sheet.attach(root, ui)
 
         // Keep the selector clear of the camera cutout.
         root.setOnApplyWindowInsetsListener { _, insets ->
@@ -255,6 +257,13 @@ class MainActivity : Activity() {
             }
             runOnUiThread { if (started && pendingLaunch === launch) root.postDelayed(launch, 500) }
         }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (sheet.shown) return sheet.dismiss()
+        @Suppress("DEPRECATION")
+        super.onBackPressed()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

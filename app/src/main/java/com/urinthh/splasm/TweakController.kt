@@ -1,7 +1,6 @@
 package com.urinthh.splasm
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -28,7 +27,8 @@ class TweakController(
     private val activity: Activity,
     private val selectedGame: () -> String?,
     private val connect: () -> Unit,
-    private val changed: () -> Unit
+    private val changed: () -> Unit,
+    private val sheet: Sheet
 ) {
     private val context = activity.applicationContext
     private val prefs = context.getSharedPreferences("tweaks", Context.MODE_PRIVATE)
@@ -257,9 +257,14 @@ class TweakController(
             ?.supportedModes?.map { it.refreshRate.roundToInt() }?.distinct()?.sorted()
             ?: emptyList()
 
+    /** What a card was last set to, while it is still on. */
+    private fun chosenLabel(tweak: Tweak): String? =
+        if (tweak.name in booster.active()) prefs.getString("label_${tweak.name}", null) else null
+
     private fun pickRefresh() {
         val rates = rates()
-        choose("Screen refresh rate", rates.map { "$it Hz" }) { index ->
+        val now = chosenLabel(Tweak.REFRESH)
+        sheet.pick("Screen refresh rate", rates.map { Sheet.Item("$it Hz", chosen = now == "$it Hz") }) { index ->
             val hertz = rates[index]
             work(Tweak.REFRESH, "$hertz Hz") {
                 booster.reset(PROFILE)
@@ -272,7 +277,9 @@ class TweakController(
     private fun pickDns() {
         val names = listOf("Cloudflare (fast, private)", "Google", "AdGuard (blocks ads)", "Quad9 (blocks harmful sites)")
         val hosts = listOf("one.one.one.one", "dns.google", "dns.adguard-dns.com", "dns.quad9.net")
-        choose("Private DNS", names) { index ->
+        val now = chosenLabel(Tweak.DNS)
+        val items = names.indices.map { Sheet.Item(names[it], hosts[it], chosen = now == hosts[it]) }
+        sheet.pick("Private DNS", items) { index ->
             work(Tweak.DNS, hosts[index]) {
                 booster.setting(Tweak.DNS.name, "global", "private_dns_specifier", hosts[index]) &&
                     booster.setting(Tweak.DNS.name, "global", "private_dns_mode", "hostname")
@@ -290,12 +297,26 @@ class TweakController(
             ).lineSequence().any { it.startsWith("package:") || it.startsWith("/") }
             activity.runOnUiThread {
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-                GameSheet(activity, name, current, angle) { choice ->
+                val choices = GameChoice.values()
+                // precompiling is a job to run, not a driver, so it is never ticked
+                val items = choices.map {
+                    Sheet.Item(it.title, it.detail, chosen = it != GameChoice.PRECOMPILE && it.driver == current)
+                }
+                val driver = when (current) {
+                    "angle" -> "ANGLE"
+                    "native" -> "Native"
+                    else -> "System default"
+                }
+                val warning = "ANGLE does not seem to be on this phone, so choosing it may do nothing."
+                sheet.pick(
+                    name, items, "Restart the game after a change. Current GPU driver: $driver",
+                    if (angle) null else warning
+                ) { index ->
+                    val choice = choices[index]
                     work(Tweak.SHADER, name) {
-                        if (choice == GameSheet.Choice.PRECOMPILE) precompile(app)
-                        else useDriver(app, choice.driver)
+                        if (choice == GameChoice.PRECOMPILE) precompile(app) else useDriver(app, choice.driver)
                     }
-                }.show()
+                }
             }
         }
     }
@@ -322,11 +343,16 @@ class TweakController(
         worker.execute {
             val packages = context.packageManager
             val apps = GameFinder.launchableApps(context)
-                .map { Triple(it.packageName, packages.getApplicationLabel(it).toString(), GameFinder.isGame(it)) }
-                .sortedWith(compareBy({ it.first != chosen }, { !it.third }, { it.second.lowercase() }))
+                .map { Triple(it, packages.getApplicationLabel(it).toString(), GameFinder.isGame(it)) }
+                .sortedWith(compareBy({ it.first.packageName != chosen }, { !it.third }, { it.second.lowercase() }))
+            val items = apps.map { (app, label, game) ->
+                val mine = app.packageName == chosen
+                val about = if (mine) "Selected game" else if (game) "Game" else null
+                Sheet.Item(label, about, packages.getApplicationIcon(app), chosen = mine)
+            }
             activity.runOnUiThread {
-                val names = apps.map { if (it.first == chosen) "${it.second}  (selected game)" else it.second }
-                choose(title, names) { picked(apps[it].first, apps[it].second) }
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                sheet.pick(title, items) { picked(apps[it].first.packageName, apps[it].second) }
             }
         }
     }
@@ -339,26 +365,27 @@ class TweakController(
                 .filter { it.flags and ApplicationInfo.FLAG_SYSTEM == 0 && it.packageName !in keep }
                 .associateBy { it.packageName }
             val use = memoryUse(booster.output("ps -A -o RSS,NAME"), apps.keys).take(20)
-            val names = use.map { "${packages.getApplicationLabel(apps.getValue(it.first))}  ·  ${it.second} MB" }
+            val items = use.map {
+                val app = apps.getValue(it.first)
+                Sheet.Item(packages.getApplicationLabel(app).toString(), "${it.second} MB", packages.getApplicationIcon(app))
+            }
             activity.runOnUiThread {
                 if (use.isEmpty()) return@runOnUiThread toast("No other apps are using memory")
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-                val checked = BooleanArray(use.size)
-                dialog("Apps using memory")
-                    .setMultiChoiceItems(names.toTypedArray(), checked) { _, index, on -> checked[index] = on }
-                    .setPositiveButton("Stop selected") { _, _ ->
-                        val stop = use.filterIndexed { index, _ -> checked[index] }.map { it.first }
-                        if (stop.isNotEmpty()) work(Tweak.RAM) { stop.map { booster.execute("am force-stop $it") }.all { it } }
-                    }
-                    .setNegativeButton("Cancel", null)
-                    .show()
+                sheet.tick("Apps using memory", items, "STOP SELECTED") { picked ->
+                    val stop = picked.map { use[it].first }
+                    if (stop.isNotEmpty()) work(Tweak.RAM) { stop.map { booster.execute("am force-stop $it") }.all { it } }
+                }
             }
         }
     }
 
     private fun pickColor() {
         val colors = listOf(0xFFFF2A2A.toInt(), 0xFF35E07A.toInt(), 0xFF28E5FF.toInt(), 0xFFFFFFFF.toInt())
-        choose("Crosshair color", listOf("Red", "Green", "Cyan", "White")) { overlay(OverlayService.CROSSHAIR, colors[it]) }
+        val names = listOf("Red", "Green", "Cyan", "White")
+        sheet.pick("Crosshair color", names.indices.map { Sheet.Item(names[it], dot = colors[it]) }) {
+            overlay(OverlayService.CROSSHAIR, colors[it])
+        }
     }
 
     private fun overlay(kind: String, color: Int = 0) {
@@ -387,16 +414,18 @@ class TweakController(
         }
         changed()
         val why = Exits.last(context)
-        dialog("Keep SPLASM running")
-            .setMessage((if (why != null) "Last time it closed: $why.\n\n" else "") + KeepAlive.STEPS)
-            .setNeutralButton("Copy report") { _, _ ->
-                context.getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText("SPLASM report", Exits.report(context)))
-                toast("Report copied. Paste it in your chat.")
-            }
-            .setPositiveButton("Open app settings") { _, _ -> open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS) }
-            .setNegativeButton("Close", null)
-            .show()
+        sheet.tell(
+            "Keep SPLASM running",
+            (if (why != null) "Last time it closed: $why.\n\n" else "") + KeepAlive.STEPS,
+            listOf(
+                "COPY REPORT" to {
+                    context.getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("SPLASM report", Exits.report(context)))
+                    toast("Report copied. Paste it in your chat.")
+                },
+                "APP SETTINGS" to { open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS) }
+            )
+        )
     }
 
     private fun open(action: String) {
@@ -406,17 +435,6 @@ class TweakController(
     private fun askForShizuku() {
         toast("Connect Shizuku first")
         connect()
-    }
-
-    private fun dialog(title: String) =
-        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(title)
-
-    private fun choose(title: String, items: List<String>, picked: (Int) -> Unit) {
-        if (activity.isFinishing || activity.isDestroyed) return
-        dialog(title)
-            .setItems(items.toTypedArray()) { _, index -> picked(index) }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 
     private fun toast(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()

@@ -23,3 +23,11 @@ fun withDriver(apps: String, values: String, app: String, driver: String?): Pair
     val all = if (driver == null) kept else kept + (app to driver)
     return all.joinToString(",") { it.first } to all.joinToString(",") { it.second }
 }
+
+/** What can be done to one game under Shader Optimization. [driver] is what Android calls it. */
+enum class GameChoice(val title: String, val detail: String, val driver: String?) {
+    PRECOMPILE("Precompile game", "Compiles the game's app code ahead of time. Can shorten some loading hitches.", null),
+    ANGLE("Use ANGLE driver", "Runs OpenGL ES on top of Vulkan. Helps some phones, hurts others.", "angle"),
+    NATIVE("Use native GPU driver", "Forces the phone maker's own graphics driver.", "native"),
+    DEFAULT("System default driver", "Removes this game's driver choice.", null)
+}
