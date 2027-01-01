@@ -3,7 +3,7 @@ package com.urinthh.splasm
 /** Every card in the list on the right. Each text says only what the tweak really does. */
 enum class Tweak(val title: String, val detail: String, val oneShot: Boolean = false, val needsShizuku: Boolean = true) {
     PANEL("Game Panel", "Swipe right on the thin bar at the left edge. Volume boost and the FPS monitor are in there. Tap to open it.", needsShizuku = false),
-    KEEP_ALIVE("Keep SPLASM Running", "Helps stop your phone from closing SPLASM while you play. Tap to see the Infinix steps.", needsShizuku = false),
+    KEEP_ALIVE("Keep SPLASM Running", "Stays running while you play. With Shizuku on, it comes back if your phone closes it. Tap for details.", needsShizuku = false),
     REFRESH("Adjust Refresh Rate", "Keep the screen at one speed: higher for smoothness, lower to save battery."),
     FIXED("Fixed Performance", "Asks the phone to hold a steady speed instead of jumping up and down. Only some phones support it."),
     OPTIMIZE("Optimize System", "Closes background processes now to free memory for your game.", oneShot = true),
@@ -13,7 +13,7 @@ enum class Tweak(val title: String, val detail: String, val oneShot: Boolean = f
     ANIMATIONS("Speed Up Animations", "Sets system animations to 0.5x so menus feel quicker. Game FPS stays the same."),
     BLURS("Disable Window Blurs", "Turns off blur behind panels and dialogs to save graphics work."),
     FOCUS("Gaming Focus Mode", "Stops notification banners from dropping over your game."),
-    SHADER("Shader Optimization", "Precompiles an app's code (not its shaders) and lets you pick native or ANGLE graphics."),
+    SHADER("Shader Optimization", "Pick a game: precompile its code, or choose its graphics driver."),
     FSTRIM("Storage Optimizer", "Runs fstrim so storage can clean up deleted blocks. Expect a small change at most.", oneShot = true),
     RAM("RAM Booster", "Shows which apps use the most memory and stops the ones you pick.", oneShot = true),
     CACHE("Clear App Caches", "Deletes temporary cache files of all apps. Accounts and saved data stay.", oneShot = true),

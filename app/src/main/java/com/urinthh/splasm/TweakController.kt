@@ -2,6 +2,8 @@ package com.urinthh.splasm
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -53,7 +55,12 @@ class TweakController(
         if (busy == tweak) return CardState("Working…", false)
         if (tweak == Tweak.KEEP_ALIVE) {
             val on = KeepAlive.enabled(context)
-            return CardState(if (on) "On" else "Off", on)
+            val text = when {
+                !on -> "Off"
+                Shell.connected -> "On · comes back by itself"
+                else -> "On · start Shizuku to auto-restart"
+            }
+            return CardState(text, on)
         }
         if (tweak == Tweak.PANEL) {
             if (!Settings.canDrawOverlays(context)) return CardState("Tap to turn on", false)
@@ -106,7 +113,7 @@ class TweakController(
             }
             Tweak.BLURS -> work(tweak) { booster.setting(id, "global", "disable_window_blurs", "1") }
             Tweak.FOCUS -> work(tweak) { booster.setting(id, "global", "heads_up_notifications_enabled", "0") }
-            Tweak.SHADER -> pickApp("Which app to optimize?") { app, name -> pickDriver(app, name) }
+            Tweak.SHADER -> pickApp("Which game to optimize?") { app, name -> gameOptions(app, name) }
             Tweak.FSTRIM -> work(tweak) { booster.execute("sm fstrim") }
             Tweak.RAM -> showMemory()
             Tweak.CACHE -> work(tweak) { booster.execute("pm trim-caches 999999999999") }
@@ -273,20 +280,40 @@ class TweakController(
         }
     }
 
-    private fun pickDriver(app: String, name: String) {
-        choose("Graphics driver for $name", listOf("Keep current", "Native", "ANGLE")) { index ->
-            work(Tweak.SHADER, name) {
-                val id = Tweak.SHADER.name
-                var ok = booster.change(id, "compile/$app", "cmd package compile -m speed -f $app",
-                    "cmd package compile --reset $app")
-                if (index > 0) {
-                    ok = booster.setting(id, "global", "angle_gl_driver_selection_pkgs", app) && ok
-                    ok = booster.setting(id, "global", "angle_gl_driver_selection_values",
-                        if (index == 1) "native" else "angle") && ok
-                }
-                ok
+    /** The choices for one game: precompile it, or pick which graphics driver it uses. */
+    private fun gameOptions(app: String, name: String) {
+        worker.execute {
+            val current = driverOf(driverSetting(DRIVER_APPS), driverSetting(DRIVER_VALUES), app)
+            val angle = booster.output(
+                "pm path com.google.android.angle; pm path com.android.angle; " +
+                    "ls /system/lib64/libEGL_angle.so /system/lib/libEGL_angle.so /vendor/lib64/egl/libEGL_angle.so"
+            ).lineSequence().any { it.startsWith("package:") || it.startsWith("/") }
+            activity.runOnUiThread {
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                GameSheet(activity, name, current, angle) { choice ->
+                    work(Tweak.SHADER, name) {
+                        if (choice == GameSheet.Choice.PRECOMPILE) precompile(app)
+                        else useDriver(app, choice.driver)
+                    }
+                }.show()
             }
         }
+    }
+
+    private fun driverSetting(name: String) = booster.get("global", name) ?: "null"
+
+    /** Compiles the app's own code ahead of time. This is not its shaders. */
+    private fun precompile(app: String) = booster.change(
+        Tweak.SHADER.name, "compile/$app", "cmd package compile -m speed -f $app", "cmd package compile --reset $app"
+    )
+
+    private fun useDriver(app: String, driver: String?): Boolean {
+        val (apps, values) = withDriver(driverSetting(DRIVER_APPS), driverSetting(DRIVER_VALUES), app, driver)
+        val id = Tweak.SHADER.name
+        fun put(name: String, value: String) =
+            if (value.isEmpty()) booster.remove(id, "global", name) else booster.setting(id, "global", name, value)
+        val first = put(DRIVER_APPS, apps)
+        return put(DRIVER_VALUES, values) && first
     }
 
     /** A list of your apps: the game selected on the left first, then other games. */
@@ -359,8 +386,14 @@ class TweakController(
             open(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
         }
         changed()
+        val why = Exits.last(context)
         dialog("Keep SPLASM running")
-            .setMessage(KeepAlive.STEPS)
+            .setMessage((if (why != null) "Last time it closed: $why.\n\n" else "") + KeepAlive.STEPS)
+            .setNeutralButton("Copy report") { _, _ ->
+                context.getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("SPLASM report", Exits.report(context)))
+                toast("Report copied. Paste it in your chat.")
+            }
             .setPositiveButton("Open app settings") { _, _ -> open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS) }
             .setNegativeButton("Close", null)
             .show()

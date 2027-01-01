@@ -5,7 +5,8 @@ import android.content.Context
 /** Asks the phone not to close SPLASM while you play. No app can fully force this. */
 object KeepAlive {
 
-    const val STEPS = "SPLASM now stays running with a notification. Infinix can still close it, so do these once:\n\n" +
+    const val STEPS = "With Shizuku on, SPLASM comes back by itself if your phone closes it. " +
+        "To close it for real, tap Stop on its notification. To help it stay open, do these once:\n\n" +
         "1. Open recent apps, long-press SPLASM (or tap the small arrow by its name) and tap Lock.\n\n" +
         "2. Long-press the SPLASM icon > App info > Battery: choose Unrestricted, if shown.\n\n" +
         "3. In Settings, search for \"auto\". If you find Auto-start, turn SPLASM on. If not, skip this.\n\n" +

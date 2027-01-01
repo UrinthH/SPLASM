@@ -22,6 +22,13 @@ class Booster(
         return change(tweak, "$space/$name", "settings put $space $name $value", back)
     }
 
+    /** Takes a setting away, remembering it for RESET. */
+    fun remove(tweak: String, space: String, name: String): Boolean {
+        val old = get(space, name) ?: return false
+        if (old == "null" || old.isEmpty()) return true
+        return change(tweak, "$space/$name", "settings delete $space $name", "settings put $space $name $old")
+    }
+
     /** A setting's value, "null" when unset, or nothing when it can't be read safely. */
     fun get(space: String, name: String): String? {
         val result = exec("settings get $space $name")

@@ -16,6 +16,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.media.AudioManager
+import android.os.Binder
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -37,6 +38,12 @@ class OverlayService : Service() {
         const val CROSSHAIR = "crosshair"
         const val MONITOR = "monitor"
         const val CLICKER = "clicker"
+        /** Sent by the helper inside Shizuku after the phone closed SPLASM. */
+        const val REVIVE = "revive"
+
+        /** Lives as long as SPLASM's process, so the helper can tell when that ends. */
+        private val alive by lazy { Binder() }
+
         /** The swipe bar of the Game Panel. */
         const val PANEL = "panel"
 
@@ -93,6 +100,9 @@ class OverlayService : Service() {
     private var monitorView: HudView? = null
     private var reading: Thread? = null
     private var guard = false
+    private var restored = false
+    private var closing = false
+    private var shizuku: ShizukuLink? = null
     private var modes: Any? = null
     private val boost = BoostControl {}
     private lateinit var panel: GamePanel
@@ -136,6 +146,13 @@ class OverlayService : Service() {
             override fun changed() = update()
         })
         registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        // the monitor needs Shizuku even when the app's screen is closed
+        shizuku = ShizukuLink(this) { main.post { protect() } }.also {
+            runCatching {
+                it.start()
+                it.refresh()
+            }
+        }
         if (Build.VERSION.SDK_INT >= 31) {
             val listener = AudioManager.OnModeChangedListener { mode ->
                 if (mode == AudioManager.MODE_IN_COMMUNICATION) main.postDelayed(::keepCallLoud, 800)
@@ -152,6 +169,10 @@ class OverlayService : Service() {
             startForeground(1, notification())
         }
         try {
+            if (!restored) {
+                restored = true
+                if (intent?.action != QUIT && intent?.action != OFF) restore()
+            }
             when (intent?.action) {
                 CROSSHAIR -> {
                     val color = intent.getIntExtra("value", 0xFFFF2A2A.toInt())
@@ -181,12 +202,6 @@ class OverlayService : Service() {
                     hide(ALL)
                     hide(GUARD)
                 }
-                // Android restarted the service after closing it
-                else -> {
-                    guard = KeepAlive.enabled(this)
-                    if (PanelPrefs.enabled(this)) showPanel()
-                    restoreBoost()
-                }
             }
         } catch (e: Exception) {
             Toast.makeText(this, "Allow SPLASM to display over other apps", Toast.LENGTH_LONG).show()
@@ -196,6 +211,8 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        closing = true
+        shizuku?.stop()
         panel.remove()
         boost.detach()
         hide(ALL)
@@ -215,7 +232,14 @@ class OverlayService : Service() {
         monitor = monitorView != null
         clicker = marker != null
         onChange?.invoke()
-        if (!crosshair && !monitor && !clicker && !boost.running && !panel.shown && !guard) stopSelf()
+        if (closing) return
+        saved().edit().putBoolean("monitor", monitor).putBoolean("crosshair", crosshair).putInt("boot", boot()).apply()
+        protect()
+        if (!crosshair && !monitor && !clicker && !boost.running && !panel.shown && !guard) {
+            // stopping on purpose, so nothing should start it again
+            runCatching { Shell.service?.unguard() }
+            stopSelf()
+        }
     }
 
     private fun hide(kind: String) {
@@ -237,6 +261,28 @@ class OverlayService : Service() {
             marker = null
             bar = null
         }
+    }
+
+    private fun saved() = getSharedPreferences("overlays", Context.MODE_PRIVATE)
+
+    private fun boot() = Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, 0)
+
+    /** A new process (after the phone closed SPLASM) puts back what was on. Not after a restart of the phone. */
+    private fun restore() {
+        guard = KeepAlive.enabled(this)
+        if (PanelPrefs.enabled(this)) showPanel()
+        if (saved().getInt("boot", -1) != boot()) return
+        if (saved().getBoolean("monitor", false)) showMonitor()
+        if (saved().getBoolean("crosshair", false)) {
+            showCrosshair(PanelPrefs.of(this).getInt("color", 0xFFFF2A2A.toInt()))
+        }
+        restoreBoost()
+    }
+
+    /** Asks the helper inside Shizuku to start SPLASM again if the phone closes it. */
+    private fun protect() {
+        val helper = Shell.service ?: return
+        runCatching { if (KeepAlive.enabled(this)) helper.guard(alive) else helper.unguard() }
     }
 
     private fun showPanel() {

@@ -51,8 +51,11 @@ class HudReader(private val context: Context) {
     /** Blocking. */
     fun read(): HudData {
         val connected = Shell.connected
-        val slow = tick++ % 3 == 0
-        val found = if (connected) sections(Shell.exec(script(slow)).output) else emptyMap()
+        // these questions make Android work hard and can make a game stutter, so ask them rarely
+        val slow = tick % 5 == 0
+        val look = lastFps <= 0 && tick % 3 == 0
+        tick++
+        val found = if (connected) sections(Shell.exec(script(slow, look)).output) else emptyMap()
 
         found["focus"]?.let { lines ->
             screen = lines
@@ -97,17 +100,19 @@ class HudReader(private val context: Context) {
         statsOn = false
     }
 
-    private fun script(slow: Boolean): String {
+    private fun script(slow: Boolean, look: Boolean): String {
         val lines = mutableListOf(
             "echo @stat; head -n1 /proc/stat",
             "echo @gpu; for f in $GPU_FILES; do [ -r \"\$f\" ] && head -n1 \"\$f\" && break; done"
         )
         layer?.let { lines.add("echo @frames; dumpsys SurfaceFlinger --latency '$it'") }
-        if (slow) {
+        if (look) {
             lines.add(
                 "echo @focus; dumpsys activity activities | grep ResumedActivity; " +
                     "dumpsys window | grep mCurrentFocus"
             )
+        }
+        if (slow) {
             lines.add("echo @thermal; dumpsys thermalservice")
             lines.add(
                 "echo @zones; for z in /sys/class/thermal/thermal_zone*; do " +
