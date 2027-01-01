@@ -2,6 +2,8 @@ package com.urinthh.splasm
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -76,7 +78,7 @@ class TweakController(
         if (unavailable(tweak) != null) return
         if (tweak == Tweak.KEEP_ALIVE) return keepRunning()
         if (tweak == Tweak.CROSSHAIR) return pickColor()
-        if (tweak == Tweak.MONITOR) return overlay(OverlayService.MONITOR)
+        if (tweak == Tweak.MONITOR) return monitor()
         if (!Shell.connected) return askForShizuku()
         val id = tweak.name
         when (tweak) {
@@ -333,6 +335,24 @@ class TweakController(
             booster.execute("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
             activity.runOnUiThread { OverlayService.start(activity, kind, color) }
         }
+    }
+
+    /** Turns the monitor on. If a game showed no FPS, offers what Android answered, to be looked at. */
+    private fun monitor() {
+        val report = HudReader.savedReport(context)
+        if (!OverlayService.monitor || report == null || activity.isFinishing || activity.isDestroyed) {
+            HudReader.forgetReport(context)
+            return overlay(OverlayService.MONITOR)
+        }
+        dialog("Game FPS was not found")
+            .setMessage("Copy the report and paste it in your chat with Claude, so it can be fixed for your phone.")
+            .setPositiveButton("Copy report") { _, _ ->
+                context.getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("SPLASM FPS report", report))
+                toast("Report copied. Paste it in the chat.")
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun keepRunning() {

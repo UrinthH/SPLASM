@@ -285,6 +285,7 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         started = true
+        visible = true
         loadGames()
         OverlayService.pauseClicker()
         if (KeepAlive.enabled(this)) runCatching { OverlayService.start(this, OverlayService.GUARD) }
@@ -304,6 +305,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         started = false
+        visible = false
         root.removeCallbacks(showVideo)
         pendingLaunch?.let {
             root.removeCallbacks(it)
@@ -316,5 +318,11 @@ class MainActivity : Activity() {
         }
         player = null
         super.onStop()
+    }
+
+    companion object {
+        /** True while SPLASM itself is on screen. */
+        @Volatile
+        var visible = false
     }
 }

@@ -60,8 +60,11 @@ fun frameGaps(times: List<Long>, after: Long): List<Float> =
         .filter { it.second > after && it.second - it.first < 1_000_000_000L }
         .map { (it.second - it.first) / 1e6f }
 
-/** The layers of [app] from "dumpsys SurfaceFlinger --list", the likeliest game screen first. */
-fun layersOf(list: String, app: String): List<String> =
+private val LAYER_APP = Regex("([A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)+)/")
+private val SCREEN_APP = Regex("\\su\\d+\\s+([A-Za-z0-9._]+)/")
+
+/** The layer names in "dumpsys SurfaceFlinger --list", game-style screens first. */
+fun layerNames(list: String): List<String> =
     list.lineSequence()
         .map { line ->
             val text = line.trim()
@@ -69,10 +72,12 @@ fun layersOf(list: String, app: String): List<String> =
                 text.removePrefix("RequestedLayerState{").substringBefore(" parentId").removeSuffix("}")
             } else text
         }
-        .filter { "$app/" in it && '\'' !in it && !it.startsWith("Background for") && !it.startsWith("Bounds for") }
+        .filter { it.isNotEmpty() && '\'' !in it && !it.startsWith("Background for") && !it.startsWith("Bounds for") }
         .distinct()
         .toList()
         .sortedBy { if ("SurfaceView" in it && "BLAST" in it) 0 else if ("SurfaceView" in it) 1 else 2 }
+
+fun layersOf(list: String, app: String): List<String> = layerNames(list).filter { "$app/" in it }
 
 /**
  * The layers to measure for a game's FPS. A game that draws in a SurfaceView is only measured there:
@@ -83,26 +88,47 @@ fun gameLayers(list: String, app: String): List<String> {
     return all.filter { "SurfaceView" in it }.ifEmpty { all }
 }
 
-/** Frames drawn so far by the game, from "dumpsys SurfaceFlinger --timestats -dump". SurfaceView wins. */
-fun totalFrames(dump: String, app: String): Long? {
-    var ours: String? = null
-    var surface: Long? = null
-    var other: Long? = null
+/** The package a layer belongs to, from its name. */
+fun appOfLayer(layer: String): String? = LAYER_APP.find(layer)?.groupValues?.get(1)
+
+/** Every other app's game-style screen, for when SPLASM could not tell which app is on screen. */
+fun surfaceLayers(list: String, ignore: Set<String>): List<String> =
+    layerNames(list).filter { name -> "SurfaceView" in name && appOfLayer(name).let { it != null && it !in ignore } }
+
+/** Frames drawn so far by each layer, from "dumpsys SurfaceFlinger --timestats -dump". */
+fun frameTotals(dump: String): Map<String, Long> {
+    val totals = mutableMapOf<String, Long>()
+    var layer: String? = null
     for (line in dump.lineSequence()) {
         val text = line.trim()
         if (text.startsWith("layerName")) {
-            ours = text.takeIf { "$app/" in it }
-        } else if (ours != null && text.startsWith("totalFrames")) {
+            layer = text.substringAfter('=').trim()
+        } else if (layer != null && text.startsWith("totalFrames")) {
             val frames = text.substringAfter('=').trim().toLongOrNull() ?: continue
-            if ("SurfaceView" in ours) surface = maxOf(surface ?: 0L, frames) else other = maxOf(other ?: 0L, frames)
+            // a layer is listed once for each screen speed it ran at, so add them up
+            totals[layer] = (totals[layer] ?: 0L) + frames
         }
     }
-    return surface ?: other
+    return totals
 }
 
-/** The app on screen, from the mCurrentFocus line of "dumpsys window". */
-fun focusedApp(line: String): String? =
-    Regex("mCurrentFocus=.*\\s([A-Za-z0-9._]+)/").find(line)?.groupValues?.get(1)
+/** Frames the game drew between two readings: the app's own screen first, else another game-style screen. */
+fun framesDrawn(before: Map<String, Long>, after: Map<String, Long>, app: String?, ignore: Set<String>): Long {
+    val drawn = after.mapValues { it.value - (before[it.key] ?: it.value) }.filterValues { it > 0 }
+    val own = drawn.filterKeys { app != null && "$app/" in it }
+    own.filterKeys { "SurfaceView" in it }.values.maxOrNull()?.let { return it }
+    surfaceLayers(drawn.keys.joinToString("\n"), ignore).mapNotNull { drawn[it] }.maxOrNull()?.let { return it }
+    // a game that has a SurfaceView is never measured on its other layers
+    val hasSurface = after.keys.any { app != null && "$app/" in it && "SurfaceView" in it }
+    return if (hasSurface) 0L else own.values.maxOrNull() ?: 0L
+}
+
+/** The app on screen: its resumed activity first, then the focused window. */
+fun appOnScreen(lines: String, ignore: Set<String>): String? =
+    lines.lineSequence()
+        .sortedBy { if ("ResumedActivity" in it) 0 else 1 }
+        .mapNotNull { SCREEN_APP.find(it)?.groupValues?.get(1) }
+        .firstOrNull { it !in ignore }
 
 /** A temperature from "dumpsys thermalservice". Type 0 is the CPU, 1 the graphics chip. */
 fun thermalFromService(dump: String, type: Int): Float? =

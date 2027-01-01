@@ -43,20 +43,39 @@ class HudParsingTest {
 
     @Test
     fun onlyTheGameSurfaceCountsAsGameFps() {
-        val list = "com.game/com.game.Main#1\nSurfaceView[com.game/com.game.Main](BLAST)#4\n"
-        assertEquals(listOf("SurfaceView[com.game/com.game.Main](BLAST)#4"), gameLayers(list, "com.game"))
+        val surface = "SurfaceView[com.game/com.game.Main](BLAST)#4"
+        val window = "com.game/com.game.Main#1"
+        assertEquals(listOf(surface), gameLayers("$window\n$surface\n", "com.game"))
         assertEquals(listOf("com.mc/com.mc.Main#1"), gameLayers("com.mc/com.mc.Main#1\n", "com.mc"))
-        val dump = "layerName = com.game/com.game.Main#1\ntotalFrames = 900\n" +
-            "layerName = SurfaceView[com.game/com.game.Main](BLAST)#4\ntotalFrames = 400\n"
-        assertEquals(400L, totalFrames(dump, "com.game"))
+        val before = mapOf(window to 100L, surface to 100L)
+        assertEquals(30L, framesDrawn(before, mapOf(window to 190L, surface to 130L), "com.game", emptySet()))
+        assertEquals(0L, framesDrawn(before, mapOf(window to 190L, surface to 100L), "com.game", emptySet()))
     }
 
     @Test
-    fun focusAndFramesByApp() {
-        assertEquals("com.tencent.ig", focusedApp("  mCurrentFocus=Window{1a u0 com.tencent.ig/com.epicgames.ue4.GameActivity}"))
-        assertNull(focusedApp("  mCurrentFocus=null"))
-        val dump = "totalFrames = 999\nlayerName = a.b/c#1\ntotalFrames = 40\nlayerName = x.y/z#2\ntotalFrames = 70\n"
-        assertEquals(40L, totalFrames(dump, "a.b"))
+    fun theGameIsFoundEvenWithTheWrongApp() {
+        val surface = "SurfaceView[com.tencent.ig/com.epicgames.ue4.GameActivity](BLAST)#9"
+        val list = "com.urinthh.splasm/com.urinthh.splasm.MainActivity#2\n$surface\n"
+        val own = setOf("com.urinthh.splasm")
+        assertEquals("com.tencent.ig", appOfLayer(surface))
+        assertEquals(listOf(surface), surfaceLayers(list, own))
+        assertEquals(40L, framesDrawn(mapOf(surface to 5L), mapOf(surface to 45L), "com.other", own))
+    }
+
+    @Test
+    fun theResumedAppComesBeforeTheFocusedWindow() {
+        val lines = "  mCurrentFocus=Window{2b u0 com.overlay/com.overlay.Bar}\n" +
+            "    topResumedActivity=ActivityRecord{1a u0 com.tencent.ig/com.epicgames.ue4.GameActivity t12}\n"
+        assertEquals("com.tencent.ig", appOnScreen(lines, emptySet()))
+        assertEquals("com.overlay", appOnScreen(lines, setOf("com.tencent.ig")))
+        assertNull(appOnScreen("  mCurrentFocus=null", emptySet()))
+    }
+
+    @Test
+    fun framesAreAddedUpAcrossScreenSpeeds() {
+        val dump = "totalFrames = 999\nlayerName = a.b/c#1\ntotalFrames = 40\n" +
+            "layerName = x.y/z#2\ntotalFrames = 70\nlayerName = a.b/c#1\ntotalFrames = 5\n"
+        assertEquals(mapOf("a.b/c#1" to 45L, "x.y/z#2" to 70L), frameTotals(dump))
     }
 
     @Test
