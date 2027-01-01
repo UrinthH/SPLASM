@@ -58,6 +58,9 @@ class TweakController(
             return CardState(if (on) "On" else "Off", on)
         }
         unavailable(tweak)?.let { return CardState(it, false) }
+        if (tweak == Tweak.VOLUME && OverlayService.volume > 0) {
+            return CardState("Active: +${OverlayService.volume} dB", true)
+        }
         val overlay = when (tweak) {
             Tweak.CROSSHAIR -> OverlayService.crosshair
             Tweak.MONITOR -> OverlayService.monitor
@@ -79,6 +82,7 @@ class TweakController(
         if (tweak == Tweak.KEEP_ALIVE) return keepRunning()
         if (tweak == Tweak.CROSSHAIR) return pickColor()
         if (tweak == Tweak.MONITOR) return monitor()
+        if (tweak == Tweak.VOLUME) return pickVolume()
         if (!Shell.connected) return askForShizuku()
         val id = tweak.name
         when (tweak) {
@@ -111,7 +115,7 @@ class TweakController(
                     booster.change(id, "game/$app", "cmd game mode performance $app", "cmd game mode standard $app || true")
                 }
             }
-            Tweak.KEEP_ALIVE, Tweak.CROSSHAIR, Tweak.MONITOR -> Unit
+            Tweak.KEEP_ALIVE, Tweak.CROSSHAIR, Tweak.MONITOR, Tweak.VOLUME -> Unit
         }
     }
 
@@ -127,6 +131,7 @@ class TweakController(
             Tweak.CROSSHAIR -> return OverlayService.stop(context, OverlayService.CROSSHAIR)
             Tweak.MONITOR -> return OverlayService.stop(context, OverlayService.MONITOR)
             Tweak.CLICKER -> return OverlayService.stop(context, OverlayService.CLICKER)
+            Tweak.VOLUME -> return OverlayService.stop(context, OverlayService.VOLUME)
             else -> Unit
         }
         if (!Shell.connected) return askForShizuku()
@@ -319,6 +324,13 @@ class TweakController(
     private fun pickColor() {
         val colors = listOf(0xFFFF2A2A.toInt(), 0xFF35E07A.toInt(), 0xFF28E5FF.toInt(), 0xFFFFFFFF.toInt())
         choose("Crosshair color", listOf("Red", "Green", "Cyan", "White")) { overlay(OverlayService.CROSSHAIR, colors[it]) }
+    }
+
+    private fun pickVolume() {
+        val levels = listOf(4, 7, 10)
+        choose("Volume boost", listOf("Low (+4 dB)", "Medium (+7 dB)", "High (+10 dB)")) {
+            OverlayService.start(activity, OverlayService.VOLUME, levels[it])
+        }
     }
 
     private fun overlay(kind: String, color: Int = 0) {

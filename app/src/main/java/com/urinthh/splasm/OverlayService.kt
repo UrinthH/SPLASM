@@ -28,18 +28,19 @@ import android.widget.TextView
 import android.widget.Toast
 import kotlin.concurrent.thread
 
-/** Keeps SPLASM running, and draws the crosshair, hardware monitor and auto tapper over other apps. */
+/** Keeps SPLASM running, boosts the volume, and draws the crosshair, monitor and auto tapper over other apps. */
 class OverlayService : Service() {
 
     companion object {
         const val CROSSHAIR = "crosshair"
         const val MONITOR = "monitor"
         const val CLICKER = "clicker"
+        const val VOLUME = "volume"
 
         /** Draws nothing: only keeps SPLASM running. */
         const val GUARD = "guard"
 
-        /** Every overlay. Keep running is left as it is. */
+        /** Every overlay and the booster. Keep running is left as it is. */
         const val ALL = "all"
         private const val OFF = "off"
         private const val QUIT = "quit"
@@ -50,14 +51,19 @@ class OverlayService : Service() {
             private set
         var clicker = false
             private set
+
+        /** The volume boost in decibels, or zero when off. */
+        var volume = 0
+            private set
         var onChange: (() -> Unit)? = null
 
         @SuppressLint("StaticFieldLeak")
         private var instance: OverlayService? = null
 
-        fun start(context: Context, kind: String, color: Int = 0) {
+        /** [value] is the crosshair color or the volume boost. */
+        fun start(context: Context, kind: String, value: Int = 0) {
             context.startForegroundService(
-                Intent(context, OverlayService::class.java).setAction(kind).putExtra("color", color)
+                Intent(context, OverlayService::class.java).setAction(kind).putExtra("value", value)
             )
         }
 
@@ -79,6 +85,7 @@ class OverlayService : Service() {
     private var monitorView: HudView? = null
     private var reading: Thread? = null
     private var guard = false
+    private val boost = VolumeBoost()
     private var marker: View? = null
     private var bar: LinearLayout? = null
     private var markerParams: WindowManager.LayoutParams? = null
@@ -112,21 +119,28 @@ class OverlayService : Service() {
         }
         try {
             when (intent?.action) {
-                CROSSHAIR -> showCrosshair(intent.getIntExtra("color", 0xFFFF2A2A.toInt()))
+                CROSSHAIR -> showCrosshair(intent.getIntExtra("value", 0xFFFF2A2A.toInt()))
                 MONITOR -> showMonitor()
                 CLICKER -> showClicker()
+                VOLUME -> boostVolume(intent.getIntExtra("value", 4))
                 GUARD -> {
                     guard = true
                 }
-                OFF -> hide(intent.getStringExtra("kind") ?: ALL)
+                OFF -> {
+                    val kind = intent.getStringExtra("kind") ?: ALL
+                    if (kind == VOLUME || kind == ALL) savedBoost().edit().clear().apply()
+                    hide(kind)
+                }
                 QUIT -> {
                     KeepAlive.set(this, false)
+                    savedBoost().edit().clear().apply()
                     hide(ALL)
                     hide(GUARD)
                 }
                 // Android restarted the service after closing it
                 else -> {
                     guard = KeepAlive.enabled(this)
+                    savedBoost().getInt("level", 0).takeIf { it > 0 }?.let { boost.start(it) }
                 }
             }
         } catch (e: Exception) {
@@ -148,8 +162,9 @@ class OverlayService : Service() {
         crosshair = crosshairView != null
         monitor = monitorView != null
         clicker = marker != null
+        volume = boost.level
         onChange?.invoke()
-        if (!crosshair && !monitor && !clicker && !guard) stopSelf()
+        if (!crosshair && !monitor && !clicker && volume == 0 && !guard) stopSelf()
     }
 
     private fun hide(kind: String) {
@@ -158,6 +173,7 @@ class OverlayService : Service() {
             crosshairView = null
         }
         if (kind == GUARD) guard = false
+        if (kind == VOLUME || kind == ALL) boost.stop()
         if (kind == MONITOR || kind == ALL) {
             reading?.interrupt()
             reading = null
@@ -172,6 +188,16 @@ class OverlayService : Service() {
             bar = null
         }
     }
+
+    private fun boostVolume(decibels: Int) {
+        if (boost.start(decibels)) {
+            savedBoost().edit().putInt("level", decibels).apply()
+        } else {
+            Toast.makeText(this, "Your phone did not allow the volume booster", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun savedBoost() = getSharedPreferences("volume", Context.MODE_PRIVATE)
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 

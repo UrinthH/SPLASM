@@ -17,6 +17,8 @@
     <!-- Lets "Fix Gyro Delay" measure the gyroscope at full speed. -->
     <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
 
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
     <!-- Needed to see which apps (games) are installed. -->
     <queries>
         <intent>
