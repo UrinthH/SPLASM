@@ -33,7 +33,7 @@ class ScreensTest {
 
     private fun background() = javaClass.getResourceAsStream("/bg.jpg")!!.use { BitmapFactory.decodeStream(it) }
 
-    private fun wait(millis: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(millis))
+    private fun later(millis: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(millis))
 
     private fun save(view: View, name: String, behind: Bitmap?) {
         view.measure(
@@ -54,7 +54,7 @@ class ScreensTest {
     fun appScreen() {
         ShadowSettings.setCanDrawOverlays(true)
         val activity = Robolectric.buildActivity(MainActivity::class.java).create().start().resume().visible().get()
-        wait(4000)
+        later(4000)
         val root = (activity.findViewById<ViewGroup>(android.R.id.content)).getChildAt(0) as ViewGroup
         root.addView(ImageView(activity).apply {
             setImageBitmap(background())
@@ -87,7 +87,7 @@ class ScreensTest {
         val panel = GamePanel(context, context.getSystemService(WindowManager::class.java), BoostControl {}, host)
         panel.showHandle()
         panel.open()
-        wait(2000)
+        later(2000)
         val field = GamePanel::class.java.getDeclaredField("window")
         field.isAccessible = true
         save(field.get(panel) as View, "panel", background())
