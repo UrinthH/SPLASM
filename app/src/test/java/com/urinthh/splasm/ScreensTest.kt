@@ -11,6 +11,7 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertFalse
@@ -128,18 +129,51 @@ class ScreensTest {
         Exits.last(context)
     }
 
+    /** Draws each kind of popup the way it sits on the app's screen. */
     @Test
-    fun gameSheet() {
-        val activity = Robolectric.buildActivity(Activity::class.java).create().get()
-        val view = GameSheet(activity, "PUBG MOBILE", "native", angleFound = false) {}.view()
-        view.measure(
-            View.MeasureSpec.makeMeasureSpec(1120, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(700, View.MeasureSpec.AT_MOST)
+    fun sheets() {
+        val activity = Robolectric.buildActivity(Activity::class.java).create().start().resume().visible().get()
+        val root = FrameLayout(activity)
+        root.addView(ImageView(activity).apply {
+            setImageBitmap(background())
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        })
+        val cards = View(activity)
+        root.addView(cards)
+        activity.setContentView(root)
+        val sheet = Sheet(activity).apply { attach(root, cards) }
+
+        fun draw(name: String) {
+            later(600)
+            save(root, name, null)
+        }
+
+        val icon = activity.getDrawable(R.mipmap.ic_launcher)
+        val apps = listOf("PUBGM FLASH", "Clash of Clans", "URinthH", "AHA Games", "AI Gallery", "AmpereFlow", "Brave", "Calculator",
+            "Calendar", "Camera", "Chrome", "Clock")
+        sheet.pick("Which game to optimize?", apps.mapIndexed { index, label ->
+            Sheet.Item(label, if (index == 0) "Selected game" else if (index < 4) "Game" else null, icon, chosen = index == 0)
+        }) {}
+        draw("sheet-apps")
+
+        val items = GameChoice.values().map { Sheet.Item(it.title, it.detail, chosen = it == GameChoice.NATIVE) }
+        sheet.pick(
+            "PUBGM FLASH", items, "Restart the game after a change. Current GPU driver: Native",
+            "ANGLE does not seem to be on this phone, so choosing it may do nothing."
+        ) {}
+        draw("sheet-game")
+
+        sheet.tell(
+            "Keep SPLASM running", "Last time it closed: the phone ran out of memory (3 min ago).\n\n" + KeepAlive.STEPS,
+            listOf("COPY REPORT" to {}, "APP SETTINGS" to {})
         )
-        view.layout(0, 0, view.measuredWidth, view.measuredHeight)
-        val bitmap = Bitmap.createBitmap(view.measuredWidth, view.measuredHeight, Bitmap.Config.ARGB_8888)
-        view.draw(Canvas(bitmap))
-        File("build/screens").mkdirs()
-        File("build/screens/sheet.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        draw("sheet-keep")
+
+        sheet.tick("Apps using memory", apps.take(5).map { Sheet.Item(it, "120 MB", icon) }, "STOP SELECTED") {}
+        draw("sheet-memory")
+
+        sheet.dismiss()
+        later(600)
+        assertFalse(sheet.shown)
     }
 }
