@@ -140,6 +140,10 @@ class ScreensTest {
             calls.add("play $voice")
         }
         override fun voiceDetails() = ""
+        override fun watch(games: Array<out String>?, free: Boolean) {
+            if (!free) calls.add("watch off")
+        }
+        override fun watchState() = "2|150"
     }
 
     private fun find(view: View, matches: (View) -> Boolean): View? {
@@ -219,6 +223,23 @@ class ScreensTest {
         third.destroy()
         second.destroy()
         first.destroy()
+    }
+
+    /** Killed in the middle of a game, the panel comes back open. */
+    @Test
+    fun thePanelOpensAfterARevivalInAGame() {
+        ShadowSettings.setCanDrawOverlays(true)
+        fun window(open: Boolean): Any? {
+            val intent = Intent(context, OverlayService::class.java).setAction(OverlayService.REVIVE).putExtra("open", open)
+            val service = Robolectric.buildService(OverlayService::class.java, intent).create().startCommand(0, 1)
+            later(1000)
+            val panel = OverlayService::class.java.getDeclaredField("panel").apply { isAccessible = true }.get(service.get())
+            val found = GamePanel::class.java.getDeclaredField("window").apply { isAccessible = true }.get(panel)
+            service.destroy()
+            return found
+        }
+        assertTrue("the panel did not open", window(true) != null)
+        assertTrue("the panel opened outside a game", window(false) == null)
     }
 
     @Test
