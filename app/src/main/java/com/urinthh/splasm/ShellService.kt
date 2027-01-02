@@ -150,7 +150,7 @@ class ShellService() : IShellService.Stub() {
 
     override fun voiceDetails(): String = changer.describe()
 
-    private fun voiceAt(index: Int) = Voice.values().getOrElse(index) { Voice.DEEP }
+    private fun voiceAt(index: Int) = Voice.values().getOrElse(index) { Voice.HIGH }
 
     /** Returns the exit code on the first line, then the output. */
     private fun shell(command: String): String {

@@ -1,14 +1,16 @@
 package com.urinthh.splasm
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.floor
+import kotlin.math.sign
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /** SPLASM's own voices, made by changing pitch and tone. None of them copies a real person. */
 enum class Voice(val title: String) {
-    DEEP("Deep"), MONSTER("Monster"), CHIPMUNK("Chipmunk"), ROBOT("Robot"),
+    HIGH("High"), HIGHER("Higher"), DEEP("Deep"), MONSTER("Monster"), CHIPMUNK("Chipmunk"), ROBOT("Robot"),
     ALIEN("Alien"), RADIO("Radio"), CAVE("Cave"), ANNOUNCER("Announcer")
 }
 
@@ -49,9 +51,12 @@ fun testWords(answer: String): String {
 class VoiceEffect(val voice: Voice, rate: Int) {
 
     private val stages: Array<Stage> = when (voice) {
+        // only the pitch changes, and rumble is taken off, so these stay clear
+        Voice.HIGH -> arrayOf(Tone(100.0, true, rate), Pitch(1.33f, rate), Gain(1.3f), Limit())
+        Voice.HIGHER -> arrayOf(Tone(100.0, true, rate), Pitch(1.52f, rate), Gain(1.3f), Limit())
         Voice.DEEP -> arrayOf(Pitch(0.76f, rate), Gain(1.15f))
         Voice.MONSTER -> arrayOf(Pitch(0.6f, rate), Wobble(28.0, 0.4f, rate), Drive(2.2f))
-        Voice.CHIPMUNK -> arrayOf(Pitch(1.65f, rate))
+        Voice.CHIPMUNK -> arrayOf(Pitch(1.75f, rate), Limit())
         Voice.ROBOT -> arrayOf(Ring(55.0, 0.85f, rate), Echo(7f, 0.55f, 0.55f, rate))
         Voice.ALIEN -> arrayOf(Pitch(1.25f, rate), Ring(230.0, 0.55f, rate), Gain(1.2f))
         Voice.RADIO -> arrayOf(Tone(450.0, true, rate), Tone(2600.0, false, rate), Drive(4f))
@@ -83,23 +88,72 @@ class VoiceEffect(val voice: Voice, rate: Int) {
     }
 
     /**
-     * Higher or lower, without changing how fast you talk: two readers run through the last few
-     * milliseconds at another speed and take turns, each fading out before it jumps back.
+     * Higher or lower, without changing how fast you talk. A reader runs through the last few
+     * milliseconds at another speed. Before it runs out, it jumps by a whole wave of your voice, to
+     * the place that sounds most the same, so the voice stays clean with no wobble.
      */
     private class Pitch(private val ratio: Float, rate: Int) : Stage() {
         private val past = FloatArray(8192)
-        private val window = rate * 0.032f
+        private val fade = rate * 256 / 48000
+        private val shortest = maxOf(rate / 400, ((ratio - 1) * fade).toInt() + rate / 1000)
+        private val longest = rate * 15 / 1000
+        private val compare = rate / 100
+
+        // how close to now, and how far back, the reader may get
+        private val near = maxOf(ratio - 1, 0f) * fade + 4
+        private val far = (longest + 64).toFloat()
         private var at = 0
-        private var phase = 0f
+        private var behind = near + if (ratio > 1) longest / 2 else 0
+        private var before = 0f
+        private var fading = 0
 
         override fun next(x: Float): Float {
             past[at] = x
-            phase += (1f - ratio) / window
-            phase -= floor(phase)
-            val other = if (phase < 0.5f) phase + 0.5f else phase - 0.5f
-            val y = read(phase * window) * fade(phase) + read(other * window) * fade(other)
+            behind += 1 - ratio
+            if (fading > 0) before += 1 - ratio
+            else if (ratio > 1 && behind < near) jump(1)
+            else if (ratio < 1 && behind > far) jump(-1)
+            var y = read(behind)
+            if (fading > 0) {
+                val old = fading.toFloat() / fade
+                y = y * (1 - old) + read(before) * old
+                fading--
+            }
             at = (at + 1) and 8191
             return y
+        }
+
+        /** [way] is 1 to go further back, -1 to come nearer. */
+        private fun jump(way: Int) {
+            before = behind
+            behind += way * same(way)
+            fading = fade
+        }
+
+        /** How far away the sound is most like what is being read now. */
+        private fun same(way: Int): Int {
+            val here = at - behind.toInt() - 1 + 8192
+            var best = shortest
+            var score = -Float.MAX_VALUE
+            var away = shortest
+            while (away <= longest) {
+                var match = 0f
+                var power = 1e-9f
+                var k = 0
+                while (k < compare) {
+                    val b = past[(here - way * away - k) and 8191]
+                    match += past[(here - k) and 8191] * b
+                    power += b * b
+                    k += 2
+                }
+                val found = match / sqrt(power)
+                if (found > score) {
+                    score = found
+                    best = away
+                }
+                away += 2
+            }
+            return best
         }
 
         private fun read(behind: Float): Float {
@@ -108,10 +162,13 @@ class VoiceEffect(val voice: Voice, rate: Int) {
             val part = place - i
             return past[i and 8191] * (1 - part) + past[(i + 1) and 8191] * part
         }
+    }
 
-        private fun fade(p: Float): Float {
-            val s = sin(PI.toFloat() * p)
-            return s * s
+    /** Rounds off the tops of loud shouts, so they do not crackle. Normal talking is untouched. */
+    private class Limit : Stage() {
+        override fun next(x: Float): Float {
+            val size = abs(x)
+            return if (size < 0.8f) x else sign(x) * (0.8f + 0.2f * tanh((size - 0.8f) / 0.2f))
         }
     }
 

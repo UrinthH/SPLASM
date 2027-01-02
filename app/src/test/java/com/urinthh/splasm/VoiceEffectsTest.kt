@@ -37,7 +37,40 @@ class VoiceEffectsTest {
     fun deepIsLowerAndChipmunkIsHigher() {
         assertEquals(220 * 0.76, pitchOf(changed(Voice.DEEP, tone(220.0))), 16.0)
         assertEquals(220 * 0.6, pitchOf(changed(Voice.MONSTER, tone(220.0))), 16.0)
-        assertEquals(220 * 1.65, pitchOf(changed(Voice.CHIPMUNK, tone(220.0))), 30.0)
+        assertEquals(220 * 1.75, pitchOf(changed(Voice.CHIPMUNK, tone(220.0))), 20.0)
+        assertEquals(220 * 1.33, pitchOf(changed(Voice.HIGH, tone(220.0))), 8.0)
+        assertEquals(220 * 1.52, pitchOf(changed(Voice.HIGHER, tone(220.0))), 8.0)
+    }
+
+    /** How much of the sound sits on the harmonics of [base]. Wobble and crackle fall between them. */
+    private fun clean(samples: ShortArray, base: Double): Double {
+        val from = samples.size / 4
+        val count = samples.size - from
+        val onPitch = (1..8).sumOf { k ->
+            var re = 0.0
+            var im = 0.0
+            for (i in from until samples.size) {
+                val a = 2 * PI * base * k * i / rate
+                re += samples[i] * cos(a)
+                im += samples[i] * sin(a)
+            }
+            (re * re + im * im) * 2 / count
+        }
+        return onPitch / (from until samples.size).sumOf { samples[it].toDouble() * samples[it] }
+    }
+
+    @Test
+    fun theHighVoicesStayClean() {
+        // something like a voice: one pitch and its overtones
+        for (base in listOf(110.0, 150.0, 220.0)) {
+            val plain = ShortArray(rate) { i ->
+                ((1..8).sumOf { k -> 0.3 / k * sin(2 * PI * base * k * i / rate + k) } * 32767).toInt().toShort()
+            }
+            for ((voice, ratio) in listOf(Voice.HIGH to 1.33, Voice.HIGHER to 1.52)) {
+                val share = clean(changed(voice, plain), base * ratio)
+                assertTrue("$voice at $base is only $share clean", share > 0.85)
+            }
+        }
     }
 
     @Test
@@ -78,7 +111,7 @@ class VoiceEffectsTest {
 
     @Test
     fun readsWhatShizukuSays() {
-        assertEquals(VoiceState(Voice.ROBOT, 2, "live"), readVoiceState("3|2|live"))
+        assertEquals(VoiceState(Voice.ROBOT, 2, "live"), readVoiceState("${Voice.ROBOT.ordinal}|2|live"))
         assertNull(readVoiceState(""))
         assertNull(readVoiceState("99|1|live"))
         assertEquals("Your game is getting the Robot voice.", voiceWords(VoiceState(Voice.ROBOT, 1, "live")))

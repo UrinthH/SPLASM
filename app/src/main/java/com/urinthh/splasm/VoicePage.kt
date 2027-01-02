@@ -34,7 +34,7 @@ class VoicePage(private val context: Context, private val main: Handler, back: (
 
     private fun dp(value: Int) = context.panelDp(value)
 
-    private fun chosen() = Voice.values().getOrElse(saved.getInt("voice", 0)) { Voice.DEEP }
+    private fun chosen() = Voice.values().getOrElse(saved.getInt("pick", 0)) { Voice.HIGH }
 
     private fun method() = saved.getInt("method", VoiceEngine.GAMES)
 
@@ -73,8 +73,8 @@ class VoicePage(private val context: Context, private val main: Handler, back: (
         head.addView(View(context), LinearLayout.LayoutParams(dp(60), 1))
         column.addView(head, LinearLayout.LayoutParams(-1, dp(30)))
 
-        for (four in Voice.values().toList().chunked(4)) {
-            val cells = four.map { voice ->
+        for (five in Voice.values().toList().chunked(5)) {
+            val cells = five.map { voice ->
                 val chip = chip(voice.title, 11f) { pick(voice) }
                 chips[voice] = chip
                 chip to 1f
@@ -124,7 +124,7 @@ class VoicePage(private val context: Context, private val main: Handler, back: (
     }
 
     private fun pick(voice: Voice) {
-        saved.edit().putInt("voice", voice.ordinal).apply()
+        saved.edit().putInt("pick", voice.ordinal).apply()
         val shizuku = Shell.service
         if (shizuku != null) {
             if (on) runCatching { shizuku.voiceSet(voice.ordinal) }
