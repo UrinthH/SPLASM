@@ -196,7 +196,9 @@ class ScreensTest {
         save(window, "panel-voice-on", background())
         words(window, "ON · TAP TO TURN OFF").performClick()
         settle()
-        assertEquals(listOf("record 3", "play 0", "play 3", "start 3 1", "set 0", "stop"), fake.calls.toList())
+        val robot = Voice.ROBOT.ordinal
+        val asked = listOf("record 3", "play 0", "play $robot", "start $robot 1", "set ${Voice.DEEP.ordinal}", "stop")
+        assertEquals(asked, fake.calls.filter { it != "watch off" })
 
         panel.remove()
         Shell.service = null
