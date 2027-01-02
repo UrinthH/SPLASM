@@ -8,10 +8,10 @@ interface IShellService {
     String exec(String command) = 1;
 
     // the volume booster, run here so it stays on when SPLASM is closed
-    String boost(int mode, int level) = 2; // "ok|note" or "failed|why"
-    void boostLevel(int level) = 3;
+    String boost(int mode, int level, int voice) = 2; // "ok|note" or "failed|why"
+    void boostLevels(int level, int voice) = 3;
     void stopBoost() = 4;
-    String boostState() = 5; // "mode|level" while boosting, else empty
+    String boostState() = 5; // "mode|level|voice" while boosting, else empty
     String boostNote() = 6;
     String boostDetails() = 7;
 }

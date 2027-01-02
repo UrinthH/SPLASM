@@ -104,12 +104,11 @@ class Sheet(private val activity: Activity) {
             setOnClickListener { dismiss() }
         }
         val frame = PanelBody(activity) { dismiss() }
-        // dark enough to read on, thin enough to see the background move
-        frame.addView(View(activity).apply { setBackgroundColor(0xCC08080A.toInt()) }, FrameLayout.LayoutParams(-1, -1))
-
         val column = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(14), dp(18), dp(14))
+            // dark enough to read on, thin enough to see the background move
+            setBackgroundColor(0xCC08080A.toInt())
         }
         val header = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
         header.addView(text("◆", 11f, 0xFFFF2A2A.toInt()).apply { setPadding(dp(2), 0, dp(8), 0) })

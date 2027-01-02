@@ -295,7 +295,10 @@ class OverlayService : Service() {
     private fun restoreBoost() {
         val saved = getSharedPreferences("volume", Context.MODE_PRIVATE)
         if (saved.getBoolean("on", false) && !saved.getBoolean("stays", false)) {
-            boost.start(saved.getInt("mode", VolumeBoost.SMART), saved.getInt("level", 10), keep = false)
+            boost.start(
+                saved.getInt("mode", VolumeBoost.SMART), saved.getInt("level", 10), saved.getInt("voice", 0),
+                keep = false
+            )
         }
     }
 

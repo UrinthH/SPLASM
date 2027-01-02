@@ -20,7 +20,19 @@ class SoundParsingTest {
 
     @Test
     fun onlyOtherAppsPlayingNowAreBoosted() {
-        assertEquals(setOf(1017), playingSessions(dump, ownPid = 111))
+        assertEquals(mapOf(1017 to false), playingSounds(dump, ownPid = 111))
+    }
+
+    @Test
+    fun voiceChatIsToldApartFromGameSound() {
+        // columns as Android 13 prints them: ... flags, format, channels, rate, stream type, usage, content
+        val rows = """
+           F  1     41    yes   4567    1017      88 A  0x000 00000001 00000003  48000  3   1  2   0.0
+                    42    yes   4567    1025      89 A  0x000 00000001 00000001  16000  0   2  1   0.0
+                    43    yes   4567    1033      90 A  0x600 00000001 00000003  48000  3   e  0   0.0
+                    44    yes   4567    1041      91 A  0x000 00000001 00000001   8000  6   3  1   0.0
+        """.trimIndent()
+        assertEquals(mapOf(1017 to false, 1025 to true, 1033 to false, 1041 to true), playingSounds(rows, ownPid = 1))
     }
 
     @Test

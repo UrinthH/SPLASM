@@ -17,7 +17,7 @@ class SmartSoundTest {
 
     @Test
     fun gunshotsAreHeldUnderFullVolume() {
-        for (level in 1..VolumeBoost.MAX) {
+        for (level in 1..VolumeBoost.VOICE_MAX) {
             for (band in smartBands(level)) assertEquals(-3f, band.out(gunshot), 0.01f)
         }
     }

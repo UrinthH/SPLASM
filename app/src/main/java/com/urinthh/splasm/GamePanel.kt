@@ -97,8 +97,8 @@ class GamePanel(
     private var caption: TextView? = null
     private val stats = mutableListOf<TextView>()
     private val tools = mutableMapOf<String, ToolTile>()
-    private var amount: TextView? = null
-    private var slider: SeekBar? = null
+    private var gameLevel: Level? = null
+    private var callLevel: Level? = null
     private var modeChip: TextView? = null
     private var callChip: TextView? = null
     private var staysChip: TextView? = null
@@ -232,8 +232,8 @@ class GamePanel(
         caption = null
         stats.clear()
         tools.clear()
-        amount = null
-        slider = null
+        gameLevel = null
+        callLevel = null
         modeChip = null
         callChip = null
         staysChip = null
@@ -425,38 +425,12 @@ class GamePanel(
             background = box(0xB3000000.toInt(), 0x66FF2A2A, 8)
             setPadding(dp(8), dp(5), dp(8), dp(4))
         }
-        val top = LinearLayout(context)
-        top.addView(text("SMART VOLUME", 9f, 0xFFFFFFFF.toInt()).apply {
-            typeface = context.resources.getFont(R.font.orbitron_bold)
-            letterSpacing = 0.1f
-            setPadding(dp(6), 0, 0, 0)
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        amount = text("", 10f, 0xFFFF5A5A.toInt()).apply {
-            typeface = context.resources.getFont(R.font.orbitron_bold)
-            setPadding(0, 0, dp(6), 0)
-        }
-        top.addView(amount)
-        box.addView(top)
-
-        slider = SeekBar(context).apply {
-            max = VolumeBoost.MAX
-            progressTintList = ColorStateList.valueOf(0xFFFF2A2A.toInt())
-            thumbTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
-            progressBackgroundTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
-            contentDescription = "Volume boost"
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
-                    if (!fromUser) return
-                    amount?.text = if (value == 0) "NORMAL" else "+$value dB"
-                    if (boost.running && value > 0) boost.setLevel(value)
-                }
-
-                override fun onStartTrackingTouch(bar: SeekBar) = Unit
-
-                override fun onStopTrackingTouch(bar: SeekBar) = choose(bar.progress)
-            })
-        }
-        box.addView(slider, LinearLayout.LayoutParams(-1, dp(28)))
+        val game = level("GAME", VolumeBoost.MAX, "Game volume boost")
+        val voice = level("CALL", VolumeBoost.VOICE_MAX, "Call volume boost")
+        gameLevel = game
+        callLevel = voice
+        box.addView(game.row, LinearLayout.LayoutParams(-1, dp(25)))
+        box.addView(voice.row, LinearLayout.LayoutParams(-1, dp(25)).apply { bottomMargin = dp(2) })
 
         val row = LinearLayout(context)
         modeChip = chip("SMART", ::switchMode)
@@ -477,6 +451,45 @@ class GamePanel(
         box.addView(note, LinearLayout.LayoutParams(-1, dp(13)).apply { topMargin = dp(2) })
         return box
     }
+
+    /** One slider with its name in front and its number behind. */
+    private class Level(val row: View, val slider: SeekBar, val amount: TextView)
+
+    private fun level(name: String, most: Int, about: String): Level {
+        val amount = text("", 9.5f, 0xFFFF5A5A.toInt()).apply {
+            typeface = context.resources.getFont(R.font.orbitron_bold)
+            gravity = Gravity.END
+        }
+        val slider = SeekBar(context).apply {
+            max = most
+            progressTintList = ColorStateList.valueOf(0xFFFF2A2A.toInt())
+            thumbTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
+            progressBackgroundTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
+            contentDescription = about
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    amount.text = decibels(value)
+                    if (boost.running) boost.setLevels(gameLevel?.slider?.progress ?: 0, callLevel?.slider?.progress ?: 0)
+                }
+
+                override fun onStartTrackingTouch(bar: SeekBar) = Unit
+
+                override fun onStopTrackingTouch(bar: SeekBar) = choose()
+            })
+        }
+        val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        row.addView(text(name, 9f, 0xFFFFFFFF.toInt()).apply {
+            typeface = context.resources.getFont(R.font.orbitron_bold)
+            letterSpacing = 0.1f
+            setPadding(dp(6), 0, 0, 0)
+        }, LinearLayout.LayoutParams(dp(48), -2))
+        row.addView(slider, LinearLayout.LayoutParams(0, -1, 1f))
+        row.addView(amount, LinearLayout.LayoutParams(dp(56), -2).apply { rightMargin = dp(6) })
+        return Level(row, slider, amount)
+    }
+
+    private fun decibels(value: Int) = if (value == 0) "OFF" else "+$value dB"
 
     private fun text(value: String, size: Float, color: Int) = TextView(context).apply {
         text = value
@@ -684,11 +697,11 @@ class GamePanel(
     private fun keeps() = if (boost.running) boost.stays else sound.getBoolean("keep", true)
 
     private fun showSound() {
-        val bar = slider ?: return
         val on = boost.running
-        if (!bar.isPressed) {
-            bar.progress = if (on) boost.level else 0
-            amount?.text = if (on) "+${boost.level} dB" else "NORMAL"
+        for ((level, value) in listOf(gameLevel to boost.level, callLevel to boost.voice)) {
+            if (level == null || level.slider.isPressed) continue
+            level.slider.progress = if (on) value else 0
+            level.amount.text = decibels(if (on) value else 0)
         }
         modeChip?.let {
             it.text = if (mode() == VolumeBoost.LOUD) "LOUD" else "SMART"
@@ -699,34 +712,37 @@ class GamePanel(
             light(it, callMax())
         }
         staysChip?.text = if (keeps()) "STAYS ON" else "STAYS OFF"
-        note?.text = if (on) boost.note else "Lifts footsteps and voice chat. Loud earphones hurt ears."
+        note?.text = if (on) boost.note else "Slide to boost. Loud earphones can hurt your ears."
     }
 
-    private fun startBoost(mode: Int, level: Int, keep: Boolean) {
-        boost.start(mode, level, keep)
+    private fun startBoost(mode: Int, game: Int, voice: Int, keep: Boolean) {
+        boost.start(mode, game, voice, keep)
         sound.edit()
-            .putInt("mode", mode).putInt("level", level).putBoolean("keep", keep)
+            .putInt("mode", mode).putInt("level", game).putInt("voice", voice).putBoolean("keep", keep)
             .putBoolean("stays", boost.stays).putBoolean("on", true).apply()
         if (callMax()) call.raise()
         showSound()
         host.changed()
     }
 
-    private fun choose(level: Int) {
+    /** A slider was let go. */
+    private fun choose() {
+        val game = gameLevel?.slider?.progress ?: return
+        val voice = callLevel?.slider?.progress ?: return
         when {
-            level == 0 -> normal()
+            game == 0 && voice == 0 -> normal()
             boost.running -> {
-                boost.setLevel(level)
-                sound.edit().putInt("level", level).apply()
+                boost.setLevels(game, voice)
+                sound.edit().putInt("level", game).putInt("voice", voice).apply()
                 showSound()
             }
-            else -> startBoost(mode(), level, keeps())
+            else -> startBoost(mode(), game, voice, keeps())
         }
     }
 
     private fun switchMode() {
         val next = if (mode() == VolumeBoost.SMART) VolumeBoost.LOUD else VolumeBoost.SMART
-        if (boost.running) startBoost(next, boost.level, keeps())
+        if (boost.running) startBoost(next, boost.level, boost.voice, keeps())
         else sound.edit().putInt("mode", next).apply()
         showSound()
     }
@@ -741,7 +757,7 @@ class GamePanel(
 
     private fun toggleStays() {
         val keep = !keeps()
-        if (boost.running) startBoost(boost.mode, boost.level, keep)
+        if (boost.running) startBoost(boost.mode, boost.level, boost.voice, keep)
         else sound.edit().putBoolean("keep", keep).apply()
         showSound()
     }

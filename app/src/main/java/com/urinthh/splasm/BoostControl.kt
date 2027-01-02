@@ -17,8 +17,10 @@ class BoostControl(changed: () -> Unit) {
     var mode = VolumeBoost.SMART
         private set
 
-    /** The boost in decibels. */
+    /** The boost of games and of voice chat, in decibels. */
     var level = 0
+        private set
+    var voice = 0
         private set
     private var remoteNote = ""
 
@@ -26,20 +28,21 @@ class BoostControl(changed: () -> Unit) {
 
     val running: Boolean get() = stays || local.running
 
-    fun start(mode: Int, decibels: Int, keep: Boolean) {
+    fun start(mode: Int, game: Int, voice: Int, keep: Boolean) {
         stop()
         this.mode = mode
-        level = decibels.coerceIn(0, VolumeBoost.MAX)
+        level = game.coerceIn(0, VolumeBoost.MAX)
+        this.voice = voice.coerceIn(0, VolumeBoost.VOICE_MAX)
         val shizuku = Shell.service
         if (keep && shizuku != null) {
-            val answer = runCatching { shizuku.boost(mode, level) }.getOrNull()
+            val answer = runCatching { shizuku.boost(mode, level, this.voice) }.getOrNull()
             if (answer?.startsWith("ok|") == true) {
                 stays = true
                 remoteNote = answer.removePrefix("ok|")
                 return
             }
         }
-        local.start(mode, level)
+        local.start(mode, level, this.voice)
     }
 
     /** Takes over a booster still running in Shizuku from before SPLASM was closed. */
@@ -49,14 +52,17 @@ class BoostControl(changed: () -> Unit) {
         local.stop()
         mode = found
         level = state.getOrNull(1)?.toIntOrNull() ?: 0
+        voice = state.getOrNull(2)?.toIntOrNull() ?: 0
         stays = true
         refresh()
         return true
     }
 
-    fun setLevel(decibels: Int) {
-        level = decibels.coerceIn(0, VolumeBoost.MAX)
-        if (stays) runCatching { Shell.service?.boostLevel(level) } else local.setLevel(level)
+    fun setLevels(game: Int, voice: Int) {
+        level = game.coerceIn(0, VolumeBoost.MAX)
+        this.voice = voice.coerceIn(0, VolumeBoost.VOICE_MAX)
+        if (stays) runCatching { Shell.service?.boostLevels(level, this.voice) }
+        else local.setLevels(level, this.voice)
     }
 
     /** Asks Shizuku what its booster is doing. */

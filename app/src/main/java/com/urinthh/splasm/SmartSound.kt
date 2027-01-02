@@ -22,5 +22,8 @@ fun smartBands(level: Int): List<Band> {
     return listOf(band(250f, level * 0.5f), band(5000f, level.toFloat()), band(20000f, level.toFloat()))
 }
 
-/** The tone of SMART volume, as "up to this many Hz" and "by this many dB". Footsteps and voices are in the middle. */
+/** The tone of SMART volume, as "up to this many Hz" and "by this many dB". Footsteps are in the middle. */
 val SMART_TONE = listOf(150f to -6f, 900f to 0f, 6000f to 5f, 20000f to 2f)
+
+/** The same for voice chat: less rumble, and the part of the sound that makes words clear. */
+val VOICE_TONE = listOf(150f to -9f, 300f to -3f, 3400f to 6f, 20000f to 0f)
