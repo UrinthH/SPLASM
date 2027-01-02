@@ -14,4 +14,13 @@ interface IShellService {
     String boostState() = 5; // "mode|level|voice" while boosting, else empty
     String boostNote() = 6;
     String boostDetails() = 7;
+
+    // the voice changer, run here because only shell may stand in for another app's microphone
+    String voiceStart(int voice, in int[] uids, int method) = 10; // why not, or empty
+    void voiceSet(int voice) = 11;
+    void voiceStop() = 12;
+    String voiceState() = 13; // "voice|method|status" while on, else empty
+    String voiceRecord(int seconds) = 14; // the Test button: "ok|loudest" or "failed|why"
+    void voicePlay(int voice) = 15;
+    String voiceDetails() = 16;
 }

@@ -11,8 +11,6 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.PixelFormat
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.BatteryManager
@@ -103,6 +101,8 @@ class GamePanel(
     private var callChip: TextView? = null
     private var staysChip: TextView? = null
     private var note: TextView? = null
+    private var voicePage: VoicePage? = null
+    private var front: View? = null
     private var switching = false
 
     val shown: Boolean get() = handle != null
@@ -113,11 +113,12 @@ class GamePanel(
             showStats()
             if (boost.running) boost.refresh()
             showSound()
+            showVoiceState()
             main.postDelayed(this, 1500)
         }
     }
 
-    private fun dp(value: Int) = (value * density).toInt()
+    private fun dp(value: Int) = context.panelDp(value)
 
     private fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
@@ -238,6 +239,8 @@ class GamePanel(
         callChip = null
         staysChip = null
         note = null
+        voicePage = null
+        front = null
         progress = 0f
     }
 
@@ -267,7 +270,7 @@ class GamePanel(
         val scroll = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
-            addView(content())
+            addView(pages())
         }
         body.addView(scroll, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL).apply {
             setMargins(dp(9), dp(9), dp(9), dp(9))
@@ -344,6 +347,31 @@ class GamePanel(
 
     // ---- what is on the panel ----
 
+    /** The tools, and the voice changer page that takes their place. */
+    private fun pages(): View {
+        val tools = content()
+        val voice = VoicePage(context, main) { showVoicePage(false) }
+        voice.view.visibility = View.GONE
+        front = tools
+        voicePage = voice
+        return FrameLayout(context).apply {
+            addView(tools)
+            addView(voice.view)
+        }
+    }
+
+    private fun showVoicePage(show: Boolean) {
+        front?.visibility = if (show) View.GONE else View.VISIBLE
+        voicePage?.view?.visibility = if (show) View.VISIBLE else View.GONE
+        showVoiceState()
+    }
+
+    private fun showVoiceState() {
+        val page = voicePage ?: return
+        page.refresh()
+        tools["voice"]?.active = page.on
+    }
+
     private fun content(): View {
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -392,7 +420,8 @@ class GamePanel(
                 },
                 Tool("quiet", R.drawable.ic_panel_quiet, "Quiet") {
                     toggle("FOCUS") { booster.setting("FOCUS", "global", "heads_up_notifications_enabled", "0") }
-                }
+                },
+                Tool("voice", R.drawable.ic_panel_voice, "Voice") { showVoicePage(true) }
             ),
             listOf(
                 Tool("awake", R.drawable.ic_panel_awake, "Stay Awake", ::stayAwake),
@@ -405,11 +434,15 @@ class GamePanel(
         )
         for (row in rows) {
             val line = LinearLayout(context).apply { clipChildren = false }
+            // a shorter row sits in the middle, its tools as wide as the others
+            val spare = (rows.maxOf { it.size } - row.size) / 2f
+            if (spare > 0) line.addView(View(context), LinearLayout.LayoutParams(0, 1, spare))
             for (tool in row) {
                 val tile = ToolTile(context, tool.icon, tool.name, tool.run)
                 tools[tool.id] = tile
                 line.addView(tile, LinearLayout.LayoutParams(0, -1, 1f))
             }
+            if (spare > 0) line.addView(View(context), LinearLayout.LayoutParams(0, 1, spare))
             column.addView(line, LinearLayout.LayoutParams(-1, dp(58)))
         }
 
@@ -491,13 +524,7 @@ class GamePanel(
 
     private fun decibels(value: Int) = if (value == 0) "OFF" else "+$value dB"
 
-    private fun text(value: String, size: Float, color: Int) = TextView(context).apply {
-        text = value
-        textSize = size
-        setTextColor(color)
-        typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-        includeFontPadding = false
-    }
+    private fun text(value: String, size: Float, color: Int) = context.panelText(value, size, color)
 
     private fun chip(label: String, action: () -> Unit) = text(label, 9f, 0xFFFFFFFF.toInt()).apply {
         gravity = Gravity.CENTER
@@ -505,16 +532,9 @@ class GamePanel(
         setOnClickListener { action() }
     }
 
-    private fun light(chip: TextView, on: Boolean) {
-        chip.background =
-            if (on) box(0xFF8E0E14.toInt(), 0xFFFF6A6A.toInt(), 5) else box(0xFF1C070A.toInt(), 0x99FF2A2A.toInt(), 5)
-    }
+    private fun light(chip: TextView, on: Boolean) = context.lightUp(chip, on)
 
-    private fun box(color: Int, edge: Int, radius: Int) = GradientDrawable().apply {
-        setColor(color)
-        cornerRadius = dp(radius).toFloat()
-        setStroke(dp(1), edge)
-    }
+    private fun box(color: Int, edge: Int, radius: Int) = context.panelBox(color, edge, radius)
 
     /** Lights up what is on. */
     private fun refresh() {

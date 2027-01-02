@@ -310,6 +310,8 @@ class OverlayService : Service() {
 
     private fun normalSound() {
         boost.stop()
+        // your own voice again, too
+        runCatching { Shell.service?.voiceStop() }
         CallVolume(this).restore()
         getSharedPreferences("volume", Context.MODE_PRIVATE).edit().putBoolean("on", false).apply()
     }

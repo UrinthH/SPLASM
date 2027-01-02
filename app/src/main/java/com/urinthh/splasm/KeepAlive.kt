@@ -9,7 +9,7 @@ object KeepAlive {
         "To close it for real, tap Stop on its notification. To help it stay open, do these once:\n\n" +
         "1. Open recent apps, long-press SPLASM (or tap the small arrow by its name) and tap Lock.\n\n" +
         "2. Long-press the SPLASM icon > App info > Battery: choose Unrestricted, if shown.\n\n" +
-        "3. In Settings, search for \"auto\". If you find Auto-start, turn SPLASM on. If not, skip this.\n\n" +
+        "3. In Settings, search for \"App Launch\" (or \"auto\"), and turn on SPLASM and Shizuku.\n\n" +
         "The names can be a little different on your phone."
 
     private fun prefs(context: Context) = context.getSharedPreferences("keep", Context.MODE_PRIVATE)

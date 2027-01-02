@@ -1,12 +1,22 @@
 package com.urinthh.splasm
 
+import android.content.Context
 import android.os.IBinder
 import android.os.SystemClock
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 
 /** Runs inside Shizuku's process, so its commands have adb shell rights (not root). */
-class ShellService : IShellService.Stub() {
+class ShellService() : IShellService.Stub() {
+
+    private var context: Context? = null
+
+    /** Shizuku uses this one when it can. The voice changer needs the Context. */
+    constructor(context: Context) : this() {
+        this.context = context
+    }
+
+    private val changer by lazy { VoiceEngine(context) }
 
     // lives here and not in the app, so closing SPLASM leaves it on
     private val sound = VolumeBoost({ shell("dumpsys media.audio_flinger").substringAfter('\n') })
@@ -57,6 +67,7 @@ class ShellService : IShellService.Stub() {
     override fun destroy() {
         unguard()
         sound.stop()
+        changer.close()
         exitProcess(0)
     }
 
@@ -79,6 +90,25 @@ class ShellService : IShellService.Stub() {
     override fun boostNote(): String = sound.note
 
     override fun boostDetails(): String = sound.describe()
+
+    override fun voiceStart(voice: Int, uids: IntArray, method: Int): String =
+        changer.start(voiceAt(voice), uids, method)
+
+    override fun voiceSet(voice: Int) {
+        changer.voice = voiceAt(voice)
+    }
+
+    override fun voiceStop() = changer.stop()
+
+    override fun voiceState(): String = changer.state()
+
+    override fun voiceRecord(seconds: Int): String = changer.record(seconds)
+
+    override fun voicePlay(voice: Int) = changer.play(voiceAt(voice))
+
+    override fun voiceDetails(): String = changer.describe()
+
+    private fun voiceAt(index: Int) = Voice.values().getOrElse(index) { Voice.DEEP }
 
     /** Returns the exit code on the first line, then the output. */
     private fun shell(command: String): String {
