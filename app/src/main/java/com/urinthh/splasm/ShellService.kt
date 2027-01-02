@@ -3,6 +3,7 @@ package com.urinthh.splasm
 import android.content.Context
 import android.os.IBinder
 import android.os.SystemClock
+import java.io.File
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 
@@ -25,6 +26,44 @@ class ShellService() : IShellService.Stub() {
     private var watched: IBinder? = null
     private var death: IBinder.DeathRecipient? = null
     private val revivals = Revivals()
+
+    // the watcher, which keeps going while SPLASM is closed
+    @Volatile
+    private var games = emptySet<String>()
+
+    @Volatile
+    private var watcher: Thread? = null
+    private val memory = MemoryWatch(
+        meminfo = { File("/proc/meminfo").readText() },
+        onScreen = ::onScreen,
+        // closes only apps waiting in the background, never the game or SPLASM
+        freeUp = { shell("cmd activity kill-all") },
+        settle = { Thread.sleep(1500) },
+        now = SystemClock::elapsedRealtime
+    )
+
+    private fun onScreen() = appOnScreen(shell("dumpsys activity activities | grep ResumedActivity"), emptySet())
+
+    @Synchronized
+    override fun watch(games: Array<out String>?, free: Boolean) {
+        this.games = games?.toSet().orEmpty()
+        if (!free) {
+            watcher = null
+        } else if (watcher == null) {
+            watcher = thread(start = false) {
+                // stops once it is no longer the current watcher
+                while (watcher === Thread.currentThread()) {
+                    Thread.sleep(5000)
+                    if (watcher === Thread.currentThread()) runCatching { memory.look(this.games) }
+                }
+            }.also {
+                watcher = it
+                it.start()
+            }
+        }
+    }
+
+    override fun watchState(): String = if (watcher != null) "${memory.times}|${memory.gained}" else ""
 
     @Synchronized
     override fun guard(app: IBinder) {
@@ -56,7 +95,9 @@ class ShellService() : IShellService.Stub() {
             Thread.sleep(2000)
             if (!revivals.allow(SystemClock.elapsedRealtime())) return@thread
             val name = ShellService::class.java.name.substringBeforeLast('.')
-            val start = "am start-foreground-service -n $name/.OverlayService -a ${OverlayService.REVIVE}"
+            // in the middle of a game, the panel opens again too
+            val inGame = onScreen() in games
+            val start = "am start-foreground-service -n $name/.OverlayService -a ${OverlayService.REVIVE} --ez open $inGame"
             if ("Error" in shell(start)) {
                 Thread.sleep(8000)
                 shell(start)
@@ -66,6 +107,7 @@ class ShellService() : IShellService.Stub() {
 
     override fun destroy() {
         unguard()
+        watcher = null
         sound.stop()
         changer.close()
         exitProcess(0)

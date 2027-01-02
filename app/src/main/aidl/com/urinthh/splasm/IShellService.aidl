@@ -23,4 +23,8 @@ interface IShellService {
     String voiceRecord(int seconds) = 14; // the Test button: "ok|loudest" or "failed|why"
     void voicePlay(int voice) = 15;
     String voiceDetails() = 16;
+
+    // frees memory when it runs low while one of [games] is on screen
+    void watch(in String[] games, boolean free) = 17;
+    String watchState() = 18; // "times|last gain in MB" while watching, else empty
 }

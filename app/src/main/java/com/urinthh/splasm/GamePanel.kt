@@ -48,7 +48,14 @@ object PanelPrefs {
     fun enabled(context: Context): Boolean = of(context).getBoolean("enabled", true)
 
     fun setEnabled(context: Context, on: Boolean) = of(context).edit().putBoolean("enabled", on).apply()
+
+    /** Free memory by itself when it runs low in a game. On unless you switch it off. */
+    fun autoFree(context: Context): Boolean = of(context).getBoolean("autofree", true)
+
+    fun setAutoFree(context: Context, on: Boolean) = of(context).edit().putBoolean("autofree", on).apply()
 }
+
+private const val FREE = "Auto Free"
 
 /** The swipe bar and the panel it pulls out, drawn over games by the background service. */
 class GamePanel(
@@ -114,6 +121,7 @@ class GamePanel(
             if (boost.running) boost.refresh()
             showSound()
             showVoiceState()
+            showWatcher()
             main.postDelayed(this, 1500)
         }
     }
@@ -429,7 +437,8 @@ class GamePanel(
                     toggle("LIGHT") { booster.setting("LIGHT", "system", "screen_brightness_mode", "0") }
                 },
                 Tool("shot", R.drawable.ic_panel_shot, "Snapshot", ::snapshot),
-                Tool("ping", R.drawable.ic_panel_ping, "Ping", ::ping)
+                Tool("ping", R.drawable.ic_panel_ping, "Ping", ::ping),
+                Tool("free", R.drawable.ic_panel_free, FREE, ::autoFree)
             )
         )
         for (row in rows) {
@@ -554,6 +563,27 @@ class GamePanel(
             }
         }
         showSound()
+        showWatcher()
+    }
+
+    // ---- the watcher ----
+
+    private fun autoFree() {
+        if (needsShizuku()) return
+        val on = !PanelPrefs.autoFree(context)
+        PanelPrefs.setAutoFree(context, on)
+        host.changed()
+        toast(if (on) "Auto Free on: frees memory when it runs low in a game" else "Auto Free off")
+        refresh()
+    }
+
+    /** Lit while it watches, and counts the times it has stepped in. */
+    private fun showWatcher() {
+        val tile = tools["free"] ?: return
+        val on = PanelPrefs.autoFree(context) && Shell.connected
+        tile.active = on
+        val times = if (on) runCatching { Shell.service?.watchState() }.getOrNull()?.substringBefore('|')?.toIntOrNull() ?: 0 else 0
+        tile.label = if (times > 0) "Freed $times×" else FREE
     }
 
     private fun needsShizuku(): Boolean {

@@ -101,6 +101,8 @@ class OverlayService : Service() {
     private var reading: Thread? = null
     private var guard = false
     private var restored = false
+    private var gameNames: Array<String>? = null
+    private var finding = false
     private var closing = false
     private var shizuku: ShizukuLink? = null
     private var modes: Any? = null
@@ -189,6 +191,11 @@ class OverlayService : Service() {
                 GUARD -> {
                     guard = true
                 }
+                // back after the phone closed SPLASM, in the middle of a game
+                REVIVE -> if (intent.getBooleanExtra("open", false) && PanelPrefs.enabled(this)) {
+                    showPanel()
+                    panel.open()
+                }
                 OFF -> {
                     val kind = intent.getStringExtra("kind") ?: ALL
                     // without the panel there is no slider left to switch the boost off
@@ -238,6 +245,7 @@ class OverlayService : Service() {
         if (!crosshair && !monitor && !clicker && !boost.running && !panel.shown && !guard) {
             // stopping on purpose, so nothing should start it again
             runCatching { Shell.service?.unguard() }
+            runCatching { Shell.service?.watch(emptyArray(), false) }
             stopSelf()
         }
     }
@@ -283,6 +291,28 @@ class OverlayService : Service() {
     private fun protect() {
         val helper = Shell.service ?: return
         runCatching { if (KeepAlive.enabled(this)) helper.guard(alive) else helper.unguard() }
+        watch(helper)
+    }
+
+    /** Tells the watcher inside Shizuku which apps are games, and whether to free memory for them. */
+    private fun watch(helper: IShellService) {
+        val names = gameNames
+        if (names == null) {
+            if (finding) return
+            finding = true
+            thread {
+                gameNames = runCatching {
+                    GameFinder.launchableApps(applicationContext).filter { GameFinder.isGame(it) }.map { it.packageName }
+                }.getOrDefault(emptyList()).toTypedArray()
+                main.post {
+                    finding = false
+                    if (!closing) protect()
+                }
+            }
+            return
+        }
+        val wanted = PanelPrefs.autoFree(this) && (guard || panel.shown || monitor || crosshair)
+        runCatching { helper.watch(names, wanted) }
     }
 
     private fun showPanel() {
