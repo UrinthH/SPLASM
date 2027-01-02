@@ -46,6 +46,8 @@ class VoicePage(private val context: Context, private val main: Handler, back: (
         }
 
     private fun row(height: Int, top: Int, vararg cells: Pair<View, Float>) = LinearLayout(context).also { line ->
+        // or buttons with different letter sizes sit at different heights
+        line.isBaselineAligned = false
         for ((cell, weight) in cells) {
             line.addView(cell, LinearLayout.LayoutParams(0, dp(height), weight).apply {
                 leftMargin = dp(2)

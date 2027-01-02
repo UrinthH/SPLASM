@@ -17,6 +17,7 @@ import android.os.SystemClock
 import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.math.abs
 
@@ -54,8 +55,11 @@ class VoiceEngine(context: Context?) {
     private var method = GAMES
     private var games = IntArray(0)
 
+    /** The switch of the live loop. Each run has its own, so a slow old one cannot turn off a new one. */
     @Volatile
-    private var running = false
+    private var live: AtomicBoolean? = null
+
+    private val running: Boolean get() = live?.get() == true
 
     @Volatile
     private var status = ""
@@ -87,7 +91,8 @@ class VoiceEngine(context: Context?) {
         this.voice = voice
         this.method = method
         games = uids
-        running = true
+        val on = AtomicBoolean(true)
+        live = on
         status = "waiting"
         problem = "none"
         val ready = CountDownLatch(1)
@@ -103,12 +108,12 @@ class VoiceEngine(context: Context?) {
                 check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "the microphone did not start" }
                 injection.track.play()
                 ready.countDown()
-                pass(mic, injection.track, context)
+                pass(mic, injection.track, context, on)
             } catch (e: Throwable) {
                 problem = explain(e)
                 failure = "Did not work: $problem"
             } finally {
-                running = false
+                on.set(false)
                 runCatching { mic?.release() }
                 injection?.let {
                     runCatching { it.track.release() }
@@ -127,7 +132,7 @@ class VoiceEngine(context: Context?) {
     /** Gives the game your real microphone back. */
     @Synchronized
     fun stop() {
-        running = false
+        live?.set(false)
         loop?.join(1500)
         loop = null
     }
@@ -141,13 +146,13 @@ class VoiceEngine(context: Context?) {
     fun state(): String = if (running) "${voice.ordinal}|$method|$status" else ""
 
     /** The live loop: microphone in, changed voice out, ten milliseconds at a time. */
-    private fun pass(mic: AudioRecord, track: AudioTrack, context: Context) {
+    private fun pass(mic: AudioRecord, track: AudioTrack, context: Context, on: AtomicBoolean) {
         val audio = ShortArray(PIECE)
         var effect = VoiceEffect(voice, RATE)
         var loudest = 0
         var quiet = 0
         var looked = SystemClock.elapsedRealtime()
-        while (running) {
+        while (on.get()) {
             val read = mic.read(audio, 0, audio.size)
             if (read <= 0) error("the microphone stopped ($read)")
             for (i in 0 until read) loudest = maxOf(loudest, abs(audio[i].toInt()))
