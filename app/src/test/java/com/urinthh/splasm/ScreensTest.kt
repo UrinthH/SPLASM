@@ -13,6 +13,9 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.TextView
+import org.junit.Assert.assertEquals
+import java.util.concurrent.CopyOnWriteArrayList
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -98,6 +101,101 @@ class ScreensTest {
         field.isAccessible = true
         save(field.get(panel) as View, "panel", background())
         panel.remove()
+    }
+
+    /** Stands in for the service in Shizuku and notes what the voice page asks of it. */
+    private class FakeShizuku : IShellService.Stub() {
+        val calls = CopyOnWriteArrayList<String>()
+        @Volatile var voice = ""
+
+        override fun destroy() = Unit
+        override fun guard(app: android.os.IBinder?) = Unit
+        override fun unguard() = Unit
+        override fun exec(command: String?) = "0\n"
+        override fun boost(mode: Int, level: Int, voice: Int) = "ok|"
+        override fun boostLevels(level: Int, voice: Int) = Unit
+        override fun stopBoost() = Unit
+        override fun boostState() = ""
+        override fun boostNote() = ""
+        override fun boostDetails() = ""
+        override fun voiceStart(voice: Int, uids: IntArray?, method: Int): String {
+            calls.add("start $voice $method")
+            this.voice = "$voice|$method|live"
+            return ""
+        }
+        override fun voiceSet(voice: Int) {
+            calls.add("set $voice")
+            this.voice = "$voice|1|live"
+        }
+        override fun voiceStop() {
+            calls.add("stop")
+            voice = ""
+        }
+        override fun voiceState() = voice
+        override fun voiceRecord(seconds: Int): String {
+            calls.add("record $seconds")
+            return "ok|9000"
+        }
+        override fun voicePlay(voice: Int) {
+            calls.add("play $voice")
+        }
+        override fun voiceDetails() = ""
+    }
+
+    private fun find(view: View, matches: (View) -> Boolean): View? {
+        if (matches(view)) return view
+        if (view !is ViewGroup) return null
+        return (0 until view.childCount).firstNotNullOfOrNull { find(view.getChildAt(it), matches) }
+    }
+
+    private fun words(root: View, text: String) = find(root) { it is TextView && it.text.toString() == text }!!
+
+    /** Work handed to another thread, then its answer on the screen. */
+    private fun settle() {
+        Thread.sleep(500)
+        later(200)
+    }
+
+    @Test
+    fun voicePage() {
+        val fake = FakeShizuku()
+        Shell.service = fake
+        val host = object : GamePanel.Host {
+            override val monitorOn = false
+            override val crosshairOn = false
+            override fun monitor(on: Boolean) = Unit
+            override fun crosshair(on: Boolean) = Unit
+            override fun changed() = Unit
+        }
+        val panel = GamePanel(context, context.getSystemService(WindowManager::class.java), BoostControl {}, host)
+        panel.showHandle()
+        panel.open()
+        later(2000)
+        val field = GamePanel::class.java.getDeclaredField("window")
+        field.isAccessible = true
+        val window = field.get(panel) as View
+        save(window, "panel-tools", background())
+
+        find(window) { it.contentDescription == "Voice" }!!.performClick()
+        later(600)
+        save(window, "panel-voice", background())
+
+        words(window, "● TEST MY VOICE").performClick()
+        settle()
+        words(window, "Robot").performClick()
+        settle()
+        words(window, "USE IN GAME").performClick()
+        settle()
+        words(window, "Deep").performClick()
+        settle()
+        later(2000)
+        save(window, "panel-voice-on", background())
+        words(window, "ON · TAP TO TURN OFF").performClick()
+        settle()
+        assertEquals(listOf("record 3", "play 0", "play 3", "start 3 1", "set 0", "stop"), fake.calls.toList())
+
+        panel.remove()
+        Shell.service = null
     }
 
     private fun service(action: String) = Robolectric.buildService(
